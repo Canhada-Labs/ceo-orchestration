@@ -410,6 +410,13 @@ def emit_credential_rotation_due(
     _write_event(event)
 
 
+# GOV-01 STATUS: OPEN -- NOT RESOLVED IN THIS FILE (comment-only change, no behaviour change).
+# This facade contains no ``re.compile`` call and no ``os.fsync`` call, so neither profiled
+# cost can be removed here. The import cost comes from the eager imports above (``_lib.redact``,
+# ``audit_hmac``, ``audit_rotation``, ``spool_writer``) and the ``_install_parts`` call below.
+# The stdlib imports at the top look unused but must stay: the parts appear to resolve them
+# through this namespace (``install(globals(), ...)``).
+# Hooks that only need ``emit_generic`` should import ``_lib.audit_emit_dispatch`` (lazy facade).
 from _lib._audit_emit_parts import install as _install_parts
 
 _install_parts(
