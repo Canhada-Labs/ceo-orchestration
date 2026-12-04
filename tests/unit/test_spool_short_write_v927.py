@@ -1,4 +1,4 @@
-"""SPOOL-01: sync complete JSONL writes, never a stalled partial write."""
+"""SPOOL-01/02: require complete writes for JSONL records and tail separators."""
 
 from __future__ import annotations
 
@@ -99,6 +99,32 @@ def test_spool_append(spool: Path, monkeypatch: pytest.MonkeyPatch, stall: bool)
     else:
         probe.completed()
         assert writer._LAST_APPEND_SUCCEEDED is True
+
+
+def test_stalled_tail_separator_aborts_append(spool: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    writer.spool_append({"message": "previous complete record"})
+    assert writer._LAST_APPEND_SUCCEEDED is True
+    path = writer._spool_path(os.getpid())
+    with path.open("ab") as fh:
+        fh.write(b'{"message":"unfinished')
+    before = path.read_bytes()
+    target = path.stat()
+    real_write = writer.os.write
+    stalled = False
+
+    def stall_separator(fd: int, data: bytes) -> int:
+        nonlocal stalled
+        if not stalled and data == b"\n" and os.path.samestat(os.fstat(fd), target):
+            stalled = True
+            return 0
+        return real_write(fd, data)
+
+    monkeypatch.setattr(writer.os, "write", stall_separator)
+    writer.spool_append({"message": "must not join the unfinished line"})
+
+    assert stalled, "tail repair did not attempt the separator write"
+    assert writer._LAST_APPEND_SUCCEEDED is False
+    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("stall", [False, True], ids=["partial", "zero-on-second"])
