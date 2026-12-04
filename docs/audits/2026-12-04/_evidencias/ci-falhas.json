@@ -1,0 +1,60 @@
+[
+  {
+    "name": "Validate CEO Orchestration governance",
+    "event": "schedule",
+    "run": 47290886929,
+    "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47290886929",
+    "fails": [
+      {
+        "name": "opus-4-7-profiler-smoke",
+        "steps": [
+          "Run profile-opus-4-7.py --smoke"
+        ]
+      },
+      {
+        "name": "hook-tests-python-matrix (3.12)",
+        "steps": [
+          "Run hook + script tests on Python 3.12"
+        ]
+      },
+      {
+        "name": "hook-tests-python-matrix (3.11)",
+        "steps": [
+          "Run hook + script tests on Python 3.11"
+        ]
+      },
+      {
+        "name": "hook-tests-python-matrix (3.10)",
+        "steps": [
+          "Run hook + script tests on Python 3.10"
+        ]
+      },
+      {
+        "name": "hook-tests-python-matrix (3.14)",
+        "steps": [
+          "Run hook + script tests on Python 3.14"
+        ]
+      },
+      {
+        "name": "hook-tests-python-matrix (3.9)",
+        "steps": [
+          "Run hook + script tests on Python 3.9"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "Coverage",
+    "event": "schedule",
+    "run": 47287403878,
+    "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47287403878",
+    "fails": [
+      {
+        "name": "Coverage (Tier-1 per-module 86 + repo floor 67; subprocess capture)",
+        "steps": [
+          "Run script tests under coverage (in-process; NO subprocess capture)"
+        ]
+      }
+    ]
+  }
+]
