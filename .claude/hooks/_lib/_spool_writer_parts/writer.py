@@ -30,6 +30,9 @@ _HOOKS_DIR = Path(__file__).resolve().parent.parent
 if str(_HOOKS_DIR) not in sys.path:
     sys.path.insert(0, str(_HOOKS_DIR))
 
+_hooks_dir = str(Path(__file__).resolve().parents[2])
+if _hooks_dir not in sys.path:
+    sys.path.insert(0, _hooks_dir)
 from _lib.filelock import FileLock, FileLockTimeout  # noqa: E402
 from _lib import runtime_paths as _runtime_paths  # noqa: E402  # PLAN-182 W1 single resolver (ADR-001 S318)
 
@@ -69,6 +72,7 @@ SPOOL_LOCK_TIMEOUT = 2.5
 __all__ = (
     '_ensure_spool_header',
     '_next_ordinal',
+    '_sync_appended_data',
     '_ensure_spool_ready_for_append',
     '_sha256_of_canonical_json',
     '_write_journal_envelope',
@@ -206,6 +210,24 @@ def _next_ordinal(pid: int) -> int:
     return n
 
 
+def _sync_appended_data(fd: int) -> None:
+    """GOV-01: exactly one durable sync for bytes just appended to ``fd``.
+
+    Every caller has just extended the file, so the new size is metadata
+    that fdatasync must persist together with the data; only timestamp-only
+    inode updates are skipped. Falls back to os.fsync where fdatasync is
+    absent (macOS, Windows). A wrapped or replaced os.fsync (fault
+    injection, sync counting) is always honored so it stays the single
+    interception point. Raises OSError to the caller exactly like os.fsync.
+    """
+    full_sync = os.fsync
+    data_sync = getattr(os, "fdatasync", None)
+    if data_sync is None or type(full_sync) is not type(len):
+        full_sync(fd)
+        return
+    data_sync(fd)
+
+
 def _ensure_spool_ready_for_append(pid: int) -> None:
     """iter3-P1-1: isolate any unterminated final line before appending.
 
@@ -231,7 +253,7 @@ def _ensure_spool_ready_for_append(pid: int) -> None:
         fd = os.open(str(spool_p), os.O_WRONLY | os.O_APPEND, 0o600)
         try:
             os.write(fd, b"\n")
-            os.fsync(fd)
+            _sync_appended_data(fd)
         finally:
             os.close(fd)
         _breadcrumb(
@@ -321,7 +343,7 @@ def _flush_journal_buffer(pid: int) -> None:
             )
             try:
                 os.write(fd, payload)
-                os.fsync(fd)
+                _sync_appended_data(fd)
             finally:
                 os.close(fd)
         # Only clear on successful write; on failure the buffer retains
@@ -414,7 +436,9 @@ def spool_append(entry: Dict[str, Any]) -> None:
                         )
                         try:
                             os.write(fd, line_bytes)
-                            os.fsync(fd)
+                            # GOV-01: the ONE sync of this append. It also
+                            # covers a just-written header (same inode).
+                            _sync_appended_data(fd)
                         finally:
                             os.close(fd)
                     except OSError as e:
