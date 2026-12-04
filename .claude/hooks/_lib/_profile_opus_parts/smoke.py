@@ -164,15 +164,22 @@ def smoke_checks(repo_root: Path) -> List[Dict[str, Any]]:
     _now = _dt.datetime.now(tz=_dt.timezone.utc)
     if plans_dir.is_dir():
         for plan_file in sorted(plans_dir.glob("PLAN-*.md")):
+            if plan_file.name == "PLAN-SCHEMA.md":
+                continue
             try:
                 text = plan_file.read_text(encoding="utf-8", errors="replace")
-                if "status: executing" not in text:
+                lines = text.splitlines()
+                if not lines or lines[0].rstrip() != "---":
                     continue
-                if "completed_at:" in text:
+                end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), 30)
+                fm = "\n".join(lines[1:end])
+                import re
+                if not re.search(r"^status:\s*executing\s*$", fm, re.MULTILINE):
+                    continue
+                if re.search(r"^completed_at:", fm, re.MULTILINE):
                     continue
                 # Extract executing_at date if present
-                import re as _re
-                m = _re.search(r"executing_at:\s*(\d{4}-\d{2}-\d{2})", text)
+                m = re.search(r"^executing_at:\s*(\d{4}-\d{2}-\d{2})", fm, re.MULTILINE)
                 if m:
                     try:
                         ea = _dt.datetime.strptime(m.group(1), "%Y-%m-%d").replace(

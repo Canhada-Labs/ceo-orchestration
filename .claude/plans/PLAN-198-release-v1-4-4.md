@@ -1,10 +1,10 @@
 ---
 id: PLAN-198
 title: Release v1.4.4 — evidence of the cut
-status: executing
+status: reviewed
 created: 2026-11-03
 reviewed_at: 2026-11-03
-executing_at: 2026-11-03
+
 reviewed_by: "Owner — S366 chat, 2026-11-03, multiple-choice answers to OQ-1 to OQ-8 and «Pode marcar como revisado» (recorded verbatim under Owner decisions)"
 owner: CEO
 depends_on: [PLAN-194, PLAN-195, PLAN-197]
