@@ -72,6 +72,7 @@ SPOOL_LOCK_TIMEOUT = 2.5
 __all__ = (
     '_ensure_spool_header',
     '_next_ordinal',
+    '_write_all',
     '_sync_appended_data',
     '_ensure_spool_ready_for_append',
     '_sha256_of_canonical_json',
@@ -210,6 +211,24 @@ def _next_ordinal(pid: int) -> int:
     return n
 
 
+def _write_all(fd: int, data: bytes) -> None:
+    """SPOOL-01: write every byte of ``data`` to ``fd`` or raise OSError.
+
+    os.write may accept fewer bytes than requested (ENOSPC/quota edge,
+    interrupted call). Loop until the whole buffer is accepted. A return
+    of <= 0 means the write stalled: raise so a partial line is never
+    synced and acknowledged as durable. Caller MUST hold the file's flock.
+    """
+    view = memoryview(data)
+    total = len(data)
+    offset = 0
+    while offset < total:
+        written = os.write(fd, view[offset:])
+        if written <= 0:
+            raise OSError('short write: 0 bytes written')
+        offset += written
+
+
 def _sync_appended_data(fd: int) -> None:
     """GOV-01: exactly one durable sync for bytes just appended to ``fd``.
 
@@ -342,7 +361,7 @@ def _flush_journal_buffer(pid: int) -> None:
                 str(p), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600,
             )
             try:
-                os.write(fd, payload)
+                _write_all(fd, payload)
                 _sync_appended_data(fd)
             finally:
                 os.close(fd)
@@ -435,7 +454,7 @@ def spool_append(entry: Dict[str, Any]) -> None:
                             0o600,
                         )
                         try:
-                            os.write(fd, line_bytes)
+                            _write_all(fd, line_bytes)
                             # GOV-01: the ONE sync of this append. It also
                             # covers a just-written header (same inode).
                             _sync_appended_data(fd)
