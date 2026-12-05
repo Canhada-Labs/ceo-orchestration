@@ -1,0 +1,60 @@
+{
+  "repositorio": "ceo-orchestration",
+  "sha": "37235aa04d7f3b5f7fc4120575fab682ccd4fc7c",
+  "sha_anterior": "5b135b650df618c158e4a913a01c9cf9031939c3",
+  "nota_anterior": 8.33,
+  "nota": 8.0,
+  "nota_bruta": 8.0,
+  "passaram": 4,
+  "parciais": 0,
+  "falharam": 1,
+  "inconclusivos": 2,
+  "p0": 0,
+  "p1": 0,
+  "p2": 1,
+  "p3": 0,
+  "propriedades": [
+    {
+      "propriedade": "Consultar planos via MCP",
+      "resultado": "passou",
+      "observacao": "11 passed, 1 warning in 1.22s"
+    },
+    {
+      "propriedade": "Consultar debates via MCP",
+      "resultado": "passou",
+      "observacao": "7 passed in 0.33s"
+    },
+    {
+      "propriedade": "Transições de governança",
+      "resultado": "passou",
+      "observacao": "3 passed, 8 deselected in 3.34s"
+    },
+    {
+      "propriedade": "Navegação documental da entrada",
+      "resultado": "passou",
+      "observacao": "16 links relativos válidos."
+    },
+    {
+      "propriedade": "Workflow dedicado mcp-smoke no SHA",
+      "resultado": "inconclusivo",
+      "observacao": "Não há execução de mcp-smoke registrada nesse SHA. Os cenários MCP locais são pontuados separadamente."
+    },
+    {
+      "propriedade": "Consistência da validação no SHA",
+      "resultado": "falhou",
+      "observacao": "A matriz de Python se recuperou, mas o job opus-4-7-profiler-smoke ainda falha no gate de latência."
+    },
+    {
+      "propriedade": "Instalação com agentes reais em cliente",
+      "resultado": "inconclusivo",
+      "observacao": "Este ensaio examinou o checkout e a CI; requer instalação de homologação."
+    }
+  ],
+  "abertos": [
+    {
+      "gravidade": "P2",
+      "titulo": "O gate oficial de governança permanece vermelho no SHA.",
+      "aceite": "O passo “Run profile-opus-4-7.py --hook-latency (p95/p99 gate)” falhou. Identificar a causa no runner real, repetir a mesma medição e obter verde no workflow completo."
+    }
+  ]
+}

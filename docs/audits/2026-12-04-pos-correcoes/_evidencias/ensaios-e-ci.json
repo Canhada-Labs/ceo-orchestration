@@ -1,0 +1,193 @@
+{
+  "testes": {
+    "planos": {
+      "exit": 0,
+      "summary": "11 passed, 1 warning in 1.22s"
+    },
+    "debate": {
+      "exit": 0,
+      "summary": "7 passed in 0.33s"
+    },
+    "transicoes": {
+      "exit": 0,
+      "summary": "3 passed, 8 deselected in 3.34s"
+    }
+  },
+  "jobs": [
+    {
+      "workflow": "Hook performance profile (advisory)",
+      "nome": "Measure hook p50/p95/p99 (N=1000, advisory)",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271124/job/145269515647",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Smoke Install",
+      "nome": "smoke",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271106/job/145269516490",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Smoke Install",
+      "nome": "smoke-spec",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271106/job/145269516778",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Smoke Install",
+      "nome": "smoke-roster",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271106/job/145269516864",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Smoke Install",
+      "nome": "smoke-historical",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271106/job/145269517003",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Smoke Install",
+      "nome": "smoke-doctor",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271106/job/145269517040",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Smoke Install",
+      "nome": "smoke-exclusions",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271106/job/145269517097",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Smoke Install",
+      "nome": "smoke-night-mode",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271106/job/145269517146",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Smoke Install",
+      "nome": "smoke-confinement",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271106/job/145269517765",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Validate CEO Orchestration governance",
+      "nome": "Formal verification mutation harness (pytest)",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271137/job/145269515683",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Validate CEO Orchestration governance",
+      "nome": "hook-tests-python-matrix (3.9)",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271137/job/145269516128",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Validate CEO Orchestration governance",
+      "nome": "Governance, health, contamination, shellcheck",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271137/job/145269516161",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Validate CEO Orchestration governance",
+      "nome": "Hook stdout/exit-code contract oracle (PLAN-163 T2)",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271137/job/145269516233",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Validate CEO Orchestration governance",
+      "nome": "E2E integration tests (pytest)",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271137/job/145269516262",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Validate CEO Orchestration governance",
+      "nome": "hook-tests-python-matrix (3.12)",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271137/job/145269516330",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Validate CEO Orchestration governance",
+      "nome": "hook-tests-dual-rail (1)",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271137/job/145269516382",
+      "conclusao": "success",
+      "etapas_falhas": []
+    },
+    {
+      "workflow": "Validate CEO Orchestration governance",
+      "nome": "opus-4-7-profiler-smoke",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271137/job/145269516423",
+      "conclusao": "failure",
+      "etapas_falhas": [
+        "Run profile-opus-4-7.py --hook-latency (p95/p99 gate)"
+      ]
+    },
+    {
+      "workflow": "Validate CEO Orchestration governance",
+      "nome": "hook-tests-dual-rail (0)",
+      "url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271137/job/145269517167",
+      "conclusao": "success",
+      "etapas_falhas": []
+    }
+  ],
+  "ci": [
+    {
+      "name": "Hook performance profile (advisory)",
+      "head_sha": "37235aa04d7f3b5f7fc4120575fab682ccd4fc7c",
+      "id": 47398271124,
+      "event": "push",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271124"
+    },
+    {
+      "name": "Smoke Install",
+      "head_sha": "37235aa04d7f3b5f7fc4120575fab682ccd4fc7c",
+      "id": 47398271106,
+      "event": "push",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271106"
+    },
+    {
+      "name": "Red-team adversarial eval (State 1 — enforcing)",
+      "head_sha": "37235aa04d7f3b5f7fc4120575fab682ccd4fc7c",
+      "id": 47398271155,
+      "event": "push",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271155"
+    },
+    {
+      "name": "Chaos + Load tests (advisory)",
+      "head_sha": "37235aa04d7f3b5f7fc4120575fab682ccd4fc7c",
+      "id": 47398271209,
+      "event": "push",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271209"
+    },
+    {
+      "name": "Validate CEO Orchestration governance",
+      "head_sha": "37235aa04d7f3b5f7fc4120575fab682ccd4fc7c",
+      "id": 47398271137,
+      "event": "push",
+      "status": "completed",
+      "conclusion": "failure",
+      "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47398271137"
+    }
+  ]
+}

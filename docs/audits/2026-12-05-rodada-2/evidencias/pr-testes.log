@@ -1,0 +1,8 @@
+...........................                                              [100%]
+=============================== warnings summary ===============================
+tests/integration/test_mcp_plan_status.py::test_dispatch_registers_four_plan_methods
+  /workspace/scratch/reaudit-next/work/ceo-orchestration-pr/.claude/hooks/_lib/team.py:5: SyntaxWarning: invalid escape sequence '\*'
+    NAMES=$(grep -hoE '\*\*[A-ZÀ-Ý][a-zà-ÿ]{2,}\*\*' "${TEAM_FILES[@]}" \
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+27 passed, 1 warning in 4.37s
