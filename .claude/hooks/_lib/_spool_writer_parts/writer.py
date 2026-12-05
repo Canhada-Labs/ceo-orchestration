@@ -255,7 +255,7 @@ def _ensure_spool_ready_for_append(pid: int) -> None:
     Append a separator newline under the held spool flock to isolate the
     partial fragment (Phase 3 will discard it). No-op when missing/empty/
     already-newline-terminated. Caller MUST hold _spool_flock_path(pid).
-    Fail-open: breadcrumb on any OSError.
+    On OSError, emit a breadcrumb and re-raise so spool_append aborts.
     """
     spool_p = _spool_path(pid)
     try:
@@ -271,18 +271,19 @@ def _ensure_spool_ready_for_append(pid: int) -> None:
             return
         fd = os.open(str(spool_p), os.O_WRONLY | os.O_APPEND, 0o600)
         try:
-            os.write(fd, b"\n")
+            _write_all(fd, b"\n")
             _sync_appended_data(fd)
         finally:
             os.close(fd)
         _breadcrumb(
             f"spool partial-final-line isolated pid={pid} size={st.st_size}"
         )
-    except OSError as e:  # pragma: no cover
+    except OSError as e:
         _breadcrumb(
             f"spool ready-for-append check failed pid={pid}: "
             f"{type(e).__name__}: {e}"
         )
+        raise
 
 
 def _sha256_of_canonical_json(entry_clean: Dict[str, Any]) -> str:
