@@ -191,12 +191,21 @@ def _ensure_spool_header(
     needs_header = (not spool_p.exists()) or spool_p.stat().st_size == 0
     if needs_header:
         line = json.dumps(header, separators=(",", ":"), ensure_ascii=False) + "\n"
+        encoded = line.encode("utf-8")
         # O_CREAT|O_WRONLY|O_APPEND with 0600 perms — owner-only.
         fd = os.open(str(spool_p), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
-            os.write(fd, line.encode("utf-8"))
-            if sync_header:
-                os.fsync(fd)
+            orig_size = os.fstat(fd).st_size
+            try:
+                _write_all(fd, encoded)
+                if sync_header:
+                    os.fsync(fd)
+            except OSError:
+                try:
+                    os.ftruncate(fd, orig_size)
+                except OSError:
+                    pass
+                raise
         finally:
             os.close(fd)
     _SPOOL_HEADER_CACHE[pid] = header
@@ -362,8 +371,16 @@ def _flush_journal_buffer(pid: int) -> None:
                 str(p), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600,
             )
             try:
-                _write_all(fd, payload)
-                _sync_appended_data(fd)
+                orig_size = os.fstat(fd).st_size
+                try:
+                    _write_all(fd, payload)
+                    _sync_appended_data(fd)
+                except OSError:
+                    try:
+                        os.ftruncate(fd, orig_size)
+                    except OSError:
+                        pass
+                    raise
             finally:
                 os.close(fd)
         # Only clear on successful write; on failure the buffer retains
