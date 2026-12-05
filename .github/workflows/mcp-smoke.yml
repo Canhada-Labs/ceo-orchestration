@@ -295,17 +295,20 @@ jobs:
           }
 
           # First attempt.
-          if run_smoke; then
+          rc=0
+          run_smoke || rc=$?
+          if [ "$rc" -eq 0 ]; then
             echo "Smoke pass on first attempt."
             exit 0
           fi
-          rc=$?
           # Retry only on transport-class (rc=75 reserved by convention).
           # Any other exit code (1=assert, 2=internal) → fail-fast.
           if [ "$rc" -eq 75 ]; then
-            echo "Transport-class failure (rc=$rc); retrying once after 5s."
-            sleep 5
-            run_smoke
+            echo "Transport-class failure (rc=$rc); retrying once after ${MCP_SMOKE_RETRY_SLEEP:-5}s."
+            sleep "${MCP_SMOKE_RETRY_SLEEP:-5}"
+            retry_rc=0
+            run_smoke || retry_rc=$?
+            exit "$retry_rc"
           else
             echo "Assertion-class failure (rc=$rc); failing fast (no retry)."
             exit "$rc"
