@@ -77,7 +77,7 @@ def clear_disk_state():
             if table is not None:
                 fds.update(fd for fd in table.values() if isinstance(fd, int) and fd >= 0)
                 table.clear()
-        for name in ("_SPOOL_HEADER_RAW", "_DIRTY_IDENTITY", "_DIRTY_SPOOL_OFFSET", "_DIRTY_JOURNAL_OFFSET"):
+        for name in ("_SPOOL_HEADER_RAW", "_DIRTY_IDENTITY", "_DIRTY_PAYLOAD", "_DIRTY_SPOOL_OFFSET", "_DIRTY_JOURNAL_OFFSET"):
             table = getattr(module, name, None)
             if table is not None:
                 table.clear()
@@ -782,3 +782,142 @@ def test_three_event_batch_correlation_and_reentrant_flush(disk, monkeypatch):
     committed = path.read_bytes()
     writer._flush_journal_buffer(pid)
     assert path.read_bytes() == committed
+
+
+@pytest.mark.parametrize('layout', ['boundary', 'mixed', 'mixed-rotated'])
+def test_unacknowledged_complete_envelope_not_replayed_twice(disk, monkeypatch, layout):
+    pid = os.getpid()
+    queue_journal_event(monkeypatch, 'failed-at-lf')
+    batch = list(writer._JOURNAL_BUFFER[pid])
+    assert len(batch) == 2
+
+    def stop_after_begin(fd, data):
+        if bytes(data) == b''.join(batch):
+            return disk.observe_write(fd, batch[0])
+        if is_journal_fd(disk, fd):
+            raise OSError(errno.ENOSPC, 'stalled at envelope boundary')
+        return disk.observe_write(fd, data)
+
+    def block_rollback(fd, length):
+        assert is_journal_fd(disk, fd) and length == 0
+        raise OSError(errno.EIO, 'could not roll back complete envelope')
+
+    with monkeypatch.context() as broken:
+        broken.setattr(os, 'write', stop_after_begin)
+        broken.setattr(os, 'ftruncate', block_rollback)
+        flush_under_fault(pid)
+    path = disk.paths['journal']
+    assert path.read_bytes() == batch[0]
+    assert writer._DIRTY_JOURNAL_OFFSET[pid] == 0
+
+    foreign = b'{"record_id":"other-writer","seq":1}\n'
+    replacement = b'{"replacement":true}\n'
+    if layout != 'boundary':
+        with path.open('ab') as f:
+            f.write(foreign)
+            f.flush()
+            os.fsync(f.fileno())
+            f.write(b'{"torn":')
+    if layout == 'mixed-rotated':
+        rotated = path.with_suffix('.rotated')
+        path.rename(rotated)
+        path.write_bytes(replacement)
+
+    writer._flush_journal_buffer(pid)
+    if layout == 'mixed-rotated':
+        assert rotated.read_bytes() == foreign
+        assert_journal(disk, prefix=replacement)
+    else:
+        assert_journal(disk, prefix=foreign if layout == 'mixed' else b'')
+    assert pid not in writer._DIRTY_JOURNAL_OFFSET
+    assert ('journal', pid) not in impl._DIRTY_PAYLOAD
+
+
+@pytest.mark.parametrize('rotate', [False, True])
+def test_dirty_repair_preserves_synced_lines_before_torn_suffix(disk, monkeypatch, rotate):
+    pid = os.getpid()
+    queue_journal_event(monkeypatch, 'pending-replay')
+    path = leave_dirty_journal(disk, monkeypatch, 0)
+    original = path.with_suffix('.old') if rotate else path
+    if rotate:
+        path.rename(original)
+        path.write_bytes(b'')
+    foreign = b'{"record_id":"external-1"}\n{"record_id":"external-2"}\n'
+    with original.open('wb') as f:
+        f.write(foreign)
+        f.flush()
+        os.fsync(f.fileno())
+        f.write(b'{"partial"')
+    writer._flush_journal_buffer(pid)
+    if rotate:
+        assert original.read_bytes() == foreign
+    assert_journal(disk, prefix=b'' if rotate else foreign)
+
+
+def test_transient_header_inspection_error_does_not_quarantine(disk, monkeypatch):
+    assert append('healthy')
+    path = disk.paths['spool']
+    st, raw = path.stat(), path.read_bytes()
+    writer._SPOOL_HEADER_CACHE.clear()
+    real_open = Path.open
+    faults = []
+
+    def fail_inspection(self, mode='r', *args, **kwargs):
+        if self == path and mode == 'rb' and not faults:
+            faults.append(self)
+            raise OSError(errno.EIO, 'transient header inspection error')
+        return real_open(self, mode, *args, **kwargs)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(Path, 'open', fail_inspection)
+        assert not append('must-not-quarantine')
+    assert faults == [path]
+    assert os.path.samestat(st, path.stat())
+    assert path.read_bytes() == raw
+    assert append('retry-healthy')
+    assert path.read_bytes().startswith(raw)
+
+
+def test_keyboard_interrupt_releases_flush_guard(disk, monkeypatch):
+    pid = os.getpid()
+    queue_journal_event(monkeypatch, 'retry-interrupted-flush')
+    disk.inject('journal', interrupt=True)
+    with pytest.raises(KeyboardInterrupt):
+        writer._flush_journal_buffer(pid)
+    assert pid not in impl._IN_JOURNAL_FLUSH
+    writer._flush_journal_buffer(pid)
+    assert_journal(disk)
+
+
+def test_failed_append_clears_previous_success(disk):
+    assert append('committed')
+    path = disk.paths['spool']
+    raw = path.read_bytes()
+    writer.spool_append({'not_json': object()})
+    assert writer._LAST_APPEND_SUCCEEDED is False
+    assert path.read_bytes() == raw
+    assert append('committed-again')
+    disk.inject('spool', stall=True)
+    assert not append('short-write')
+    assert writer._LAST_APPEND_SUCCEEDED is False
+
+
+def test_repair_without_os_pread(disk, monkeypatch):
+    pid = os.getpid()
+    queue_journal_event(monkeypatch, 'seek-fallback')
+    path = leave_dirty_journal(disk, monkeypatch, 0)
+    monkeypatch.delattr(os, 'pread', raising=False)
+    with path.open('rb', buffering=0) as f:
+        f.seek(5)
+        assert impl._pread_compat(f.fileno(), 3, 1) == path.read_bytes()[1:4]
+        assert f.tell() == 5
+    writer._flush_journal_buffer(pid)
+    assert_journal(disk)
+
+    committed = path.read_bytes()
+    with path.open('ab') as f:
+        f.write(b'{"torn":')
+    queue_journal_event(monkeypatch, 'fresh-tail-fallback')
+    writer._flush_journal_buffer(pid)
+    assert path.read_bytes().startswith(committed)
+    assert_pairs(records(path), records(disk.paths['spool'])[1:])
