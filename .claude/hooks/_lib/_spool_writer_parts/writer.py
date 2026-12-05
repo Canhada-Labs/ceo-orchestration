@@ -88,11 +88,21 @@ _DIRTY_OFFSETS: Dict[str, Dict[int, int]] = {
     "journal": _DIRTY_JOURNAL_OFFSET,
 }
 
+# ROLLBACK-REPLACEMENT-DATA-LOSS — duplicate descriptor (os.dup) of the torn
+# file, held open for as long as its dirty offset is recorded. An open fd
+# keeps the (possibly unlinked) inode alive on POSIX, so the kernel CANNOT
+# hand that (st_dev, st_ino) to a replacement file: an identity match during
+# repair therefore proves it is the torn file, never a recycled inode number.
+# The pinned fd is closed whenever the dirty offset is cleared. Mutated in
+# place, never rebound.
+_DIRTY_PINNED_FD: Dict[Tuple[str, int], int] = {}
+
 # SPOOL-HEADER-IDENTITY — (st_dev, st_ino) of the spool file whose header is
 # held in _SPOOL_HEADER_CACHE[pid]. A cached header is trusted ONLY while the
 # path still resolves to that exact nonempty inode; a deleted, emptied or
 # replaced spool invalidates the cache so a fresh header is always written.
-# Mutated in place, never rebound.
+# An unknown (0, 0) identity is NEVER a cache hit. Mutated in place, never
+# rebound.
 _SPOOL_HEADER_IDENTITY: Dict[int, Tuple[int, int]] = {}
 
 # JOURNAL-FLUSH-OVERLAP — PIDs with a journal flush in progress. A reentrant
@@ -116,10 +126,13 @@ __all__ = (
     '_DIRTY_JOURNAL_OFFSET',
     '_DIRTY_IDENTITY',
     '_DIRTY_OFFSETS',
+    '_DIRTY_PINNED_FD',
     '_SPOOL_HEADER_IDENTITY',
     '_IN_JOURNAL_FLUSH',
     '_stat_identity',
     '_drop_spool_header_cache',
+    '_close_pinned_fd',
+    '_live_pinned_fd',
     '_record_dirty_offset',
     '_clear_dirty_offset',
     '_repair_dirty_offset',
@@ -137,24 +150,105 @@ def _drop_spool_header_cache(pid: int) -> None:
     _SPOOL_HEADER_IDENTITY.pop(pid, None)
 
 
-def _record_dirty_offset(kind: str, pid: int, st: Any, orig_size: int) -> None:
+def _close_pinned_fd(kind: str, pid: int) -> None:
+    """ROLLBACK-REPLACEMENT-DATA-LOSS: release the pinned fd of (kind, pid).
+
+    No-op when nothing is pinned. A failing close is swallowed: the entry is
+    already forgotten and the descriptor is never reused by this module.
+    """
+    pinned_fd = _DIRTY_PINNED_FD.pop((kind, pid), None)
+    if pinned_fd is None:
+        return
+    try:
+        os.close(pinned_fd)
+    except OSError:
+        pass
+
+
+def _live_pinned_fd(
+    kind: str, pid: int, identity: Tuple[int, int],
+) -> Optional[int]:
+    """Return the pinned fd of (kind, pid) only if it pins ``identity``.
+
+    A pin that cannot be fstat'ed or that holds another inode than the saved
+    dirty identity is stale (state reset behind our back): it is closed and
+    discarded so it can never classify the torn file as a replacement.
+    """
+    pinned_fd = _DIRTY_PINNED_FD.get((kind, pid))
+    if pinned_fd is None:
+        return None
+    try:
+        if _stat_identity(os.fstat(pinned_fd)) == identity:
+            return pinned_fd
+    except OSError:
+        pass
+    _close_pinned_fd(kind, pid)
+    _breadcrumb(f"{kind} stale pinned fd discarded pid={pid}")
+    return None
+
+
+def _record_dirty_offset(
+    kind: str,
+    pid: int,
+    *args: Any,
+    fd: Optional[int] = None,
+    st: Any = None,
+    orig_size: Optional[int] = None,
+) -> None:
     """SPOOL-ROLLBACK-01: remember a FAILED rollback so it is never silent.
+
+    Positional forms: ``(kind, pid, fd, st, orig_size)`` or the legacy
+    ``(kind, pid, st, orig_size)`` (``fd`` then defaults to None).
 
     ``st`` is the os.fstat result taken on the fd before the failed write;
     its (st_dev, st_ino) pins the dirty offset to that exact file. Caller
-    re-raises the original OSError after recording.
+    re-raises the original error after recording.
+
+    ROLLBACK-REPLACEMENT-DATA-LOSS: when ``fd`` is given, a duplicate
+    descriptor (os.dup) is pinned in _DIRTY_PINNED_FD[(kind, pid)] after any
+    previous pin for that key is closed. The pin keeps the torn inode alive,
+    so its (st_dev, st_ino) cannot be reused by a replacement file. If the
+    dup fails the offset is still recorded (identity-only repair).
     """
+    if len(args) == 3:
+        fd, st, orig_size = args
+    elif len(args) == 2 and orig_size is None:
+        st, orig_size = args
+    elif len(args) == 2:
+        fd, st = args
+    elif len(args) == 1 and st is None:
+        st = args[0]
+    elif len(args) == 1:
+        fd = args[0]
+    elif args:
+        raise TypeError("_record_dirty_offset: too many positional arguments")
+    if orig_size is None:
+        raise TypeError("_record_dirty_offset: orig_size is required")
+    _close_pinned_fd(kind, pid)
+    pinned = False
+    if fd is not None:
+        try:
+            _DIRTY_PINNED_FD[(kind, pid)] = os.dup(fd)
+            pinned = True
+        except (OSError, TypeError, ValueError) as e:
+            _breadcrumb(
+                f"{kind} dirty-offset pin failed pid={pid}: "
+                f"{type(e).__name__}: {e}; identity-only repair"
+            )
     _DIRTY_OFFSETS[kind][pid] = orig_size
     _DIRTY_IDENTITY[(kind, pid)] = _stat_identity(st)
     _breadcrumb(
         f"{kind} rollback ftruncate failed pid={pid}: "
-        f"dirty_offset={orig_size} recorded; repair required before next write"
+        f"dirty_offset={orig_size} recorded pinned={pinned}; "
+        f"repair required before next write"
     )
 
 
 def _clear_dirty_offset(kind: str, pid: int) -> None:
+    """Forget the dirty offset + identity and ALWAYS close the pinned fd."""
     _DIRTY_OFFSETS[kind].pop(pid, None)
     _DIRTY_IDENTITY.pop((kind, pid), None)
+    _close_pinned_fd(kind, pid)
 
 
 def _repair_dirty_offset(kind: str, pid: int, path: Path) -> None:
@@ -162,15 +256,23 @@ def _repair_dirty_offset(kind: str, pid: int, path: Path) -> None:
 
     No-op when no dirty offset is recorded. Otherwise, when the file is the
     SAME inode that was torn, ftruncate it back to the recorded pre-write
-    size (never extending a shorter file) and ALWAYS fsync before the dirty
-    marker is cleared (ROLLBACK-FSYNC). On failure raises OSError and the
-    dirty offset is retained: the caller MUST NOT write on top of a torn
-    line.
+    size and ALWAYS fsync before the dirty marker is cleared
+    (ROLLBACK-FSYNC). On failure raises OSError and the dirty offset is
+    retained: the caller MUST NOT write on top of a torn line.
 
     ROLLBACK-UNKNOWN-IDENTITY: if the saved identity is missing or (0, 0)
     the torn file cannot be told apart from a replacement, so nothing is
     truncated: OSError is raised (fail closed), bytes are left untouched
     and the marker is retained.
+
+    ROLLBACK-UNKNOWN-LIVE-IDENTITY: a live file whose identity is (0, 0)
+    is unverified; OSError is raised, nothing is truncated, marker retained.
+
+    ROLLBACK-REPLACEMENT-DATA-LOSS: when a pinned fd exists, the live file
+    must be os.path.samestat with it. The pin keeps the torn inode alive,
+    so a match is proof of identity and a mismatch is a replacement file,
+    which is NEVER truncated. A matching inode that is SHORTER than the
+    dirty offset is an underrun: OSError, fail closed, marker retained.
 
     If the file is gone or was replaced by a different inode (drain
     rotation, quarantine), the torn bytes left with the old file and the
@@ -180,6 +282,8 @@ def _repair_dirty_offset(kind: str, pid: int, path: Path) -> None:
     """
     dirty = _DIRTY_OFFSETS[kind].get(pid)
     if dirty is None:
+        # No dirty offset → no pin may outlive it (state reset elsewhere).
+        _close_pinned_fd(kind, pid)
         return
     identity = _DIRTY_IDENTITY.get((kind, pid))
     try:
@@ -206,13 +310,29 @@ def _repair_dirty_offset(kind: str, pid: int, path: Path) -> None:
                     "dirty identity unknown; refusing to truncate"
                 )
             st = os.fstat(fd)
-            if _stat_identity(st) != identity:
+            if _stat_identity(st) == (0, 0):
+                # ROLLBACK-UNKNOWN-LIVE-IDENTITY: unverified live file.
+                raise OSError(
+                    "live identity unverified; refusing to truncate"
+                )
+            pinned_fd = _live_pinned_fd(kind, pid, identity)
+            if pinned_fd is not None:
+                same = os.path.samestat(st, os.fstat(pinned_fd))
+            else:
+                same = _stat_identity(st) == identity
+            if not same:
+                # Replacement file: its bytes are NOT ours to truncate.
                 replaced = True
+            elif st.st_size < dirty:
+                raise OSError(
+                    f"dirty-offset underrun: size={st.st_size} < "
+                    f"offset={dirty}; refusing to repair"
+                )
             else:
                 if st.st_size > dirty:
                     os.ftruncate(fd, dirty)
                 # ROLLBACK-FSYNC: always durable before clearing the marker,
-                # even when the file is already at/below the dirty offset.
+                # even when the file is already at the dirty offset.
                 os.fsync(fd)
         except OSError as e:
             _breadcrumb(
@@ -222,6 +342,7 @@ def _repair_dirty_offset(kind: str, pid: int, path: Path) -> None:
             raise
     finally:
         os.close(fd)
+    # Clears offset + identity and closes the pinned fd.
     _clear_dirty_offset(kind, pid)
     if replaced:
         if kind == "spool":
@@ -264,8 +385,9 @@ def _ensure_spool_header(
 
     SPOOL-HEADER-IDENTITY: the cached header is returned ONLY while the
     spool path exists, is nonempty and is still the exact (st_dev, st_ino)
-    the header was written to / parsed from. Otherwise the cache is
-    invalidated and the header is re-read from disk or freshly written.
+    the header was written to / parsed from. An unknown (0, 0) identity is
+    never a cache hit: (0, 0) == (0, 0) proves nothing. Otherwise the cache
+    is invalidated and the header is re-read from disk or freshly written.
     """
     spool_p = _spool_path(pid)
     # SPOOL-ROLLBACK-01: repair-or-fail-closed BEFORE any header decision.
@@ -282,11 +404,13 @@ def _ensure_spool_header(
         if (
             st_cached is not None
             and st_cached.st_size > 0
+            and _stat_identity(st_cached) != (0, 0)
             and _stat_identity(st_cached) == _SPOOL_HEADER_IDENTITY.get(pid)
         ):
             return header
-        # Deleted, emptied or replaced spool: the cached header is not in
-        # the current file. Invalidate and re-derive from disk below.
+        # Deleted, emptied, replaced or unverifiable spool: the cached header
+        # is not provably in the current file. Invalidate and re-derive from
+        # disk below.
         _SPOOL_HEADER_CACHE.pop(pid, None)
         _SPOOL_HEADER_IDENTITY.pop(pid, None)
         header = None
@@ -392,8 +516,9 @@ def _ensure_spool_header(
                     os.fsync(fd)
                 except OSError:
                     # SPOOL-ROLLBACK-01: rollback failed → torn header may
-                    # remain. Record before re-raising; never discard.
-                    _record_dirty_offset("spool", pid, st0, orig_size)
+                    # remain. Record (pinning the inode via the still-open
+                    # fd) before re-raising; never discard.
+                    _record_dirty_offset("spool", pid, fd, st0, orig_size)
                 raise
         finally:
             os.close(fd)
@@ -563,6 +688,12 @@ def _flush_journal_buffer(pid: int) -> None:
     FAILS CLOSED: nothing is written on top of the torn line, the buffer
     is retained for the next attempt, and the failure is breadcrumbed.
 
+    N-P2-1: the write+sync window is guarded with BaseException, so a
+    KeyboardInterrupt / SystemExit landing mid-write ALSO runs the rollback
+    (ftruncate + fsync, dirty offset + pinned fd recorded when the rollback
+    fails) before it is re-raised. The buffer is retained, so the retried
+    batch never lands behind a torn partial copy of itself.
+
     JOURNAL-FLUSH-OVERLAP: a flush already in progress for this PID makes
     a reentrant call return immediately (deferred). The batch is snapshotted
     INSIDE the journal flock and only that exact prefix is retired after the
@@ -607,14 +738,22 @@ def _flush_journal_buffer(pid: int) -> None:
                         _write_all(fd, payload)
                         _sync_appended_data(fd)
                         synced = True
-                    except OSError:
+                    except BaseException:
+                        # N-P2-1: OSError AND KeyboardInterrupt/SystemExit
+                        # roll back before propagating.
                         try:
                             os.ftruncate(fd, orig_size)
                             os.fsync(fd)
-                        except OSError:
+                        except BaseException as rollback_err:
                             # SPOOL-ROLLBACK-01: rollback failed → record the
-                            # torn-tail offset before re-raising.
-                            _record_dirty_offset("journal", pid, st0, orig_size)
+                            # torn-tail offset (pinning the inode via the
+                            # still-open fd) before re-raising.
+                            _record_dirty_offset(
+                                "journal", pid, fd, st0, orig_size,
+                            )
+                            if not isinstance(rollback_err, OSError):
+                                # A newer interrupt during rollback wins.
+                                raise
                         raise
                 finally:
                     try:
@@ -670,8 +809,9 @@ def spool_append(entry: Dict[str, Any]) -> None:
 
     SPOOL-ROLLBACK-01: a failed event write/fsync is rolled back with
     ftruncate; if that rollback itself fails, the pre-write offset is
-    recorded and the next append repairs it (inside _ensure_spool_header,
-    under this same flock) or aborts without writing on a torn line.
+    recorded (with the torn inode pinned by a dup'ed fd) and the next
+    append repairs it (inside _ensure_spool_header, under this same flock)
+    or aborts without writing on a torn line.
     """
     global _IN_SPOOL_APPEND, _LAST_APPEND_SUCCEEDED
     _LAST_APPEND_SUCCEEDED = False
@@ -751,10 +891,11 @@ def spool_append(entry: Dict[str, Any]) -> None:
                                     os.fsync(fd)
                                 except OSError:
                                     # SPOOL-ROLLBACK-01: rollback failed →
-                                    # record the torn-tail offset; the next
-                                    # append must repair or fail closed.
+                                    # record the torn-tail offset and pin the
+                                    # inode; the next append must repair or
+                                    # fail closed.
                                     _record_dirty_offset(
-                                        "spool", pid, st0, orig_size,
+                                        "spool", pid, fd, st0, orig_size,
                                     )
                                 raise
                         finally:
