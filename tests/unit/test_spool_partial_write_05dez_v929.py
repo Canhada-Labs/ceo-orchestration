@@ -223,3 +223,104 @@ def test_journal_failed_rollback_repairs_prefix_before_replay(disk, monkeypatch,
     writer._flush_journal_buffer(pid)
     assert_journal(disk)
     assert_spool(disk, "rollback-event")
+
+
+def is_journal_fd(disk, fd):
+    path = disk.paths.get("journal")
+    return path is not None and os.path.samestat(os.fstat(fd), path.stat())
+
+
+def test_journal_close_error_after_fsync_does_not_replay(disk, monkeypatch):
+    pid = os.getpid()
+    queue_journal_event(monkeypatch, "close-error")
+    fsync, close = os.fsync, os.close
+    synced = set()
+    failed = []
+
+    def track_sync(fd):
+        fsync(fd)
+        if is_journal_fd(disk, fd):
+            synced.add(fd)
+
+    def fail_synced_close(fd):
+        close(fd)
+        if fd in synced:
+            synced.remove(fd)
+            failed.append(fd)
+            raise OSError(errno.EIO, "close failed")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(writer.os, "fsync", track_sync)
+        broken.setattr(writer.os, "close", fail_synced_close)
+        flush_under_fault(pid)
+
+    assert failed, "Expected a close failure after a successful journal fsync"
+    assert_journal(disk)
+    writer._flush_journal_buffer(pid)
+    assert_journal(disk)
+
+
+def test_rollback_fsync_failure_blocks_retry_even_at_exact_length(disk, monkeypatch):
+    pid = os.getpid()
+    queue_journal_event(monkeypatch, "rollback-sync-error")
+    disk.inject("journal", stall=True)
+    fsync = os.fsync
+    failed_sizes = []
+    retry_writes = []
+
+    def fail_journal_sync(fd):
+        if is_journal_fd(disk, fd):
+            failed_sizes.append(os.fstat(fd).st_size)
+            raise OSError(errno.EIO, "rollback fsync failed")
+        return fsync(fd)
+
+    def track_retry_write(fd, data):
+        if is_journal_fd(disk, fd):
+            retry_writes.append(len(data))
+        return disk.observe_write(fd, data)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(writer.os, "fsync", fail_journal_sync)
+        flush_under_fault(pid)
+        assert disk.accepted == [7, 0]
+        assert 0 in failed_sizes, "Expected failed fsync after truncation to zero"
+        assert disk.paths["journal"].read_bytes() == b""
+        assert writer._DIRTY_JOURNAL_OFFSET[pid] == 0
+
+        disk.fault = None
+        broken.setattr(writer.os, "write", track_retry_write)
+        flush_under_fault(pid)
+        assert not retry_writes, "Matching length alone does not make rollback durable"
+        assert writer._DIRTY_JOURNAL_OFFSET[pid] == 0
+        assert disk.paths["journal"].read_bytes() == b""
+
+    writer._flush_journal_buffer(pid)
+    assert_journal(disk)
+    assert pid not in writer._DIRTY_JOURNAL_OFFSET
+
+
+def test_unknown_zero_identity_does_not_truncate_replacement(disk, monkeypatch):
+    pid = os.getpid()
+    queue_journal_event(monkeypatch, "discover-journal")
+    writer._flush_journal_buffer(pid)
+    queue_journal_event(monkeypatch, "pending-on-replacement")
+
+    path = disk.paths["journal"]
+    replacement = path.with_name("replacement.tmp")
+    original = b"replacement journal bytes\n"
+    replacement.write_bytes(original)
+    replacement.replace(path)
+
+    repair = getattr(writer, "_rollback_repair", None)
+    loaded_repair = sys.modules.get(f"{writer.__package__}._rollback_repair")
+    identities = [
+        module._DIRTY_IDENTITY for module in (writer, repair, loaded_repair)
+        if hasattr(module, "_DIRTY_IDENTITY")
+    ]
+    assert identities, "Expected a journal rollback identity map"
+    for table in identities:
+        monkeypatch.setitem(table, ("journal", pid), (0, 0))
+    writer._DIRTY_JOURNAL_OFFSET[pid] = 0
+
+    flush_under_fault(pid)
+    assert path.read_bytes() == original, "Unknown identity must not authorize truncation or append"
