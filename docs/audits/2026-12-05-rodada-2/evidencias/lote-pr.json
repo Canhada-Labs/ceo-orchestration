@@ -1,0 +1,56 @@
+{
+  "control": {
+    "acknowledged": true,
+    "valid_header": true,
+    "invalid_spool_records": 0,
+    "invalid_journal_records": 0,
+    "journal_operations": [
+      "begin",
+      "commit",
+      "begin",
+      "commit",
+      "begin",
+      "commit"
+    ],
+    "partial_write_applied": false,
+    "stall_applied": false,
+    "quantidade_de_eventos": 3,
+    "correlacao_individual_exata": true
+  },
+  "header": {
+    "acknowledged": true,
+    "valid_header": true,
+    "invalid_spool_records": 0,
+    "invalid_journal_records": 0,
+    "journal_operations": [
+      "begin",
+      "commit",
+      "begin",
+      "commit",
+      "begin",
+      "commit"
+    ],
+    "partial_write_applied": true,
+    "stall_applied": false,
+    "quantidade_de_eventos": 3,
+    "correlacao_individual_exata": true
+  },
+  "journal": {
+    "acknowledged": true,
+    "valid_header": true,
+    "invalid_spool_records": 0,
+    "invalid_journal_records": 0,
+    "journal_operations": [
+      "begin",
+      "commit",
+      "begin",
+      "commit",
+      "begin",
+      "commit"
+    ],
+    "partial_write_applied": true,
+    "stall_applied": true,
+    "quantidade_de_eventos": 3,
+    "correlacao_individual_exata": true
+  }
+}

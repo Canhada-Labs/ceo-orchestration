@@ -1,0 +1,37 @@
+{
+  "control": {
+    "acknowledged": true,
+    "valid_header": true,
+    "invalid_spool_records": 0,
+    "invalid_journal_records": 0,
+    "journal_operations": [
+      "begin",
+      "commit"
+    ],
+    "partial_write_applied": false,
+    "stall_applied": false
+  },
+  "header": {
+    "acknowledged": true,
+    "valid_header": false,
+    "invalid_spool_records": 1,
+    "invalid_journal_records": 0,
+    "journal_operations": [
+      "begin",
+      "commit"
+    ],
+    "partial_write_applied": true,
+    "stall_applied": false
+  },
+  "journal": {
+    "acknowledged": true,
+    "valid_header": true,
+    "invalid_spool_records": 0,
+    "invalid_journal_records": 1,
+    "journal_operations": [
+      "commit"
+    ],
+    "partial_write_applied": true,
+    "stall_applied": true
+  }
+}
