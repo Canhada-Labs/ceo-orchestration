@@ -56,6 +56,28 @@ class Disk:
         self.stall = stall
 
 
+def clear_disk_state():
+    repair = getattr(writer, "_rollback_repair", None)
+    loaded_repair = sys.modules.get(f"{writer.__package__}._rollback_repair")
+    fds = set()
+    for module in (writer, repair, loaded_repair):
+        for name in ("_SPOOL_HEADER_FD", "_DIRTY_PINNED_FD"):
+            table = getattr(module, name, None)
+            if table is not None:
+                fds.update(fd for fd in table.values() if isinstance(fd, int) and fd >= 0)
+                table.clear()
+        for name in ("_DIRTY_IDENTITY", "_DIRTY_SPOOL_OFFSET", "_DIRTY_JOURNAL_OFFSET"):
+            table = getattr(module, name, None)
+            if table is not None:
+                table.clear()
+    for fd in fds:
+        try:
+            os.close(fd)
+        except OSError as exc:
+            if exc.errno != errno.EBADF:
+                raise
+
+
 @pytest.fixture
 def disk(tmp_path, monkeypatch):
     monkeypatch.setattr(writer, "_state_dir", lambda: tmp_path)
@@ -80,14 +102,11 @@ def disk(tmp_path, monkeypatch):
 
     monkeypatch.setattr(writer, "_flush_journal_buffer", tracked_flush)
     monkeypatch.setattr(writer.os, "write", observed.observe_write)
-    dirty_offsets = (writer._DIRTY_SPOOL_OFFSET, writer._DIRTY_JOURNAL_OFFSET)
+    clear_disk_state()
     try:
-        for offsets in dirty_offsets:
-            offsets.clear()
         yield observed
     finally:
-        for offsets in dirty_offsets:
-            offsets.clear()
+        clear_disk_state()
 
 
 def append(marker):
@@ -324,3 +343,133 @@ def test_unknown_zero_identity_does_not_truncate_replacement(disk, monkeypatch):
 
     flush_under_fault(pid)
     assert path.read_bytes() == original, "Unknown identity must not authorize truncation or append"
+
+
+def leave_dirty_journal(disk, monkeypatch, boundary, *, fail_dup=False):
+    pid = os.getpid()
+    disk.inject("journal", stall=True)
+    truncate_attempts = []
+    dup_attempts = []
+
+    def reject_truncate(fd, length):
+        assert is_journal_fd(disk, fd)
+        truncate_attempts.append(length)
+        raise OSError(errno.EIO, "journal rollback failed")
+
+    def reject_dup(fd):
+        assert is_journal_fd(disk, fd)
+        dup_attempts.append(fd)
+        raise OSError(errno.EMFILE, "too many open files")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(writer.os, "ftruncate", reject_truncate)
+        if fail_dup:
+            broken.setattr(writer.os, "dup", reject_dup)
+        flush_under_fault(pid)
+
+    disk.fault = None
+    assert disk.accepted == [7, 0]
+    assert boundary in truncate_attempts
+    if fail_dup:
+        assert dup_attempts, "Expected rollback to attempt to pin the journal fd"
+    assert writer._DIRTY_JOURNAL_OFFSET[pid] == boundary
+    path = disk.paths["journal"]
+    assert path.stat().st_size == boundary + 7
+    return path
+
+
+def test_unpinned_os_dup_failure_refuses_truncation(disk, monkeypatch):
+    pid = os.getpid()
+    queue_journal_event(monkeypatch, "unpinned-event")
+    path = leave_dirty_journal(disk, monkeypatch, 0, fail_dup=True)
+    replacement = path.with_name("fresh.tmp")
+    untouched = b"replacement must survive an unpinned retry\n"
+    replacement.write_bytes(untouched)
+    replacement.replace(path)
+
+    truncate = os.ftruncate
+    attempts = []
+
+    def track_truncate(fd, length):
+        if is_journal_fd(disk, fd):
+            attempts.append(length)
+        return truncate(fd, length)
+
+    with monkeypatch.context() as retry:
+        retry.setattr(writer.os, "ftruncate", track_truncate)
+        flush_under_fault(pid)
+
+    assert not attempts, "An unpinned rollback must not truncate the replacement"
+    assert path.read_bytes() == untouched
+    assert writer._DIRTY_JOURNAL_OFFSET[pid] == 0
+
+
+def test_missing_dirty_journal_path_clears_and_recreates(disk, monkeypatch):
+    pid = os.getpid()
+    queue_journal_event(monkeypatch, "recreated-event")
+    path = leave_dirty_journal(disk, monkeypatch, 0)
+    path.unlink()
+
+    writer._flush_journal_buffer(pid)
+    assert pid not in writer._DIRTY_JOURNAL_OFFSET
+    assert_journal(disk)
+    assert_spool(disk, "recreated-event")
+
+
+def test_rollback_boundary_underrun_fails_closed(disk, monkeypatch):
+    pid = os.getpid()
+    queue_journal_event(monkeypatch, "existing-event")
+    writer._flush_journal_buffer(pid)
+    assert_journal(disk)
+    original = disk.paths["journal"].read_bytes()
+    boundary = len(original)
+    queue_journal_event(monkeypatch, "pending-event")
+    path = leave_dirty_journal(disk, monkeypatch, boundary)
+
+    # Preserve the pinned inode; only its size falls behind the rollback boundary.
+    with path.open("r+b") as journal:
+        journal.truncate(boundary - 1)
+    writes = []
+
+    def track_write(fd, data):
+        if is_journal_fd(disk, fd):
+            writes.append(len(data))
+        return disk.observe_write(fd, data)
+
+    with monkeypatch.context() as retry:
+        retry.setattr(writer.os, "write", track_write)
+        flush_under_fault(pid)
+
+    assert not writes, "Retry wrote behind an underrun rollback boundary"
+    assert path.read_bytes() == original[:-1]
+    assert writer._DIRTY_JOURNAL_OFFSET[pid] == boundary
+
+
+def test_spool_append_close_error_after_fsync_still_commits(disk, monkeypatch):
+    pid = os.getpid()
+    fsync, close = os.fsync, os.close
+    synced = set()
+    failed = []
+
+    def track_sync(fd):
+        fsync(fd)
+        path = disk.paths.get("spool")
+        if path is not None and os.path.samestat(os.fstat(fd), path.stat()):
+            synced.add(fd)
+
+    def fail_synced_close(fd):
+        close(fd)
+        if fd in synced:
+            synced.remove(fd)
+            failed.append(fd)
+            raise OSError(errno.EIO, "spool close failed after fsync")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(writer.os, "fsync", track_sync)
+        broken.setattr(writer.os, "close", fail_synced_close)
+        assert append("committed-close-error")
+
+    assert failed, "Expected a close failure after a successful spool fsync"
+    writer._flush_journal_buffer(pid)
+    assert_spool(disk, "committed-close-error")
+    assert_journal(disk)
