@@ -784,6 +784,23 @@ def test_three_event_batch_correlation_and_reentrant_flush(disk, monkeypatch):
     assert path.read_bytes() == committed
 
 
+def test_dirty_survivors_preserves_synced_drained_for_failed_record(tmp_path):
+    path = tmp_path / 'journal.jsonl'
+    begin = b'{"op":"begin","record_id":"shared"}\n'
+    commit = b'{"op":"commit","record_id":"shared"}\n'
+    drained = b'{"op":"drained","record_id":"shared"}\n'
+    path.write_bytes(begin)
+    with path.open('ab') as journal:
+        journal.write(drained)
+        journal.flush()
+        os.fsync(journal.fileno())
+
+    with path.open('rb') as journal:
+        fd = journal.fileno()
+        survivors = list(impl._dirty_survivors(fd, 0, os.fstat(fd).st_size, begin + commit))
+    assert survivors == [(len(begin), drained)]
+
+
 @pytest.mark.parametrize('layout', ['boundary', 'mixed', 'mixed-rotated'])
 def test_unacknowledged_complete_envelope_not_replayed_twice(disk, monkeypatch, layout):
     pid = os.getpid()

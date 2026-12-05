@@ -122,6 +122,9 @@ def _close_spool_header_fd(pid: int) -> None:
 def _pin_spool_header_fd(pid: int, fd: int) -> None:
     """Pin the header inode if possible; an unpinned cache never hits."""
     _close_spool_header_fd(pid)
+    if os.name == "nt":
+        # Revalidate the header on the next append instead of blocking rotation.
+        return
     try:
         _SPOOL_HEADER_FD[pid] = os.dup(fd)
     except OSError:
@@ -174,7 +177,9 @@ def _record_dirty_offset(
     key = (kind, pid)
     _close_pinned_fd(kind, pid)
     retained = False
-    if fd is not None:
+    # On Windows even the original fd would block unlink. Leave the marker
+    # unpinned; numeric identity alone must not authorize a later truncation.
+    if fd is not None and os.name != "nt":
         try:
             _DIRTY_PINNED_FD[key] = os.dup(fd)
         except OSError:
@@ -186,7 +191,7 @@ def _record_dirty_offset(
     _DIRTY_OFFSETS[kind][pid] = orig_size
     _breadcrumb(
         f"{kind} rollback ftruncate failed pid={pid}: "
-        f"dirty_offset={orig_size} recorded pinned={fd is not None}; "
+        f"dirty_offset={orig_size} recorded pinned={key in _DIRTY_PINNED_FD}; "
         f"repair required before next write"
     )
     return retained
@@ -231,12 +236,17 @@ def _dirty_survivors(
     fd: int, start: int, end: int, payload: bytes,
 ) -> Iterable[Tuple[int, bytes]]:
     """Yield the original wire bytes of complete independent records only."""
-    failed_ids = set()
+    def envelope_key(env: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+        op = env.get("op") or env.get("kind") or env.get("event_type")
+        rid = env.get("record_id")
+        return (op, rid) if isinstance(op, str) and isinstance(rid, str) else None
+
+    failed_ops = set()
     for raw in payload.split(b"\n"):
         if raw:
-            rid = json.loads(raw).get("record_id")
-            if isinstance(rid, str):
-                failed_ids.add(rid)
+            key = envelope_key(json.loads(raw))
+            if key is not None:
+                failed_ops.add(key)
     pending = bytearray()
     line_start = start
     while start < end:
@@ -254,8 +264,7 @@ def _dirty_survivors(
             except (ValueError, RecursionError):
                 obj = None
             if isinstance(obj, dict) and line != payload:
-                rid = obj.get("record_id")
-                if not isinstance(rid, str) or rid not in failed_ids:
+                if envelope_key(obj) not in failed_ops:
                     yield line_start, line
             line_start += len(line)
         pending.extend(parts[-1])
