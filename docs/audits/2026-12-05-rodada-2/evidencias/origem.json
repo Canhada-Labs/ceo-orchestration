@@ -1,0 +1,42 @@
+{
+  "main": "2adaf5efc949bde21f7f7a807a34baa8665b8d96",
+  "pr": {
+    "base": "2adaf5efc949bde21f7f7a807a34baa8665b8d96",
+    "draft": false,
+    "head": "682dc13a5ebc3587063f9b8928f5d5fbe83d642f",
+    "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/pull/15",
+    "number": 15,
+    "state": "open",
+    "updated_at": "2026-12-05T09:56:16Z"
+  },
+  "pr_ci": [
+    {
+      "conclusion": "success",
+      "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47506789016",
+      "id": 47506789016,
+      "name": "Validate CEO Orchestration governance",
+      "status": "completed"
+    },
+    {
+      "conclusion": "success",
+      "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47506789027",
+      "id": 47506789027,
+      "name": "Smoke Install",
+      "status": "completed"
+    },
+    {
+      "conclusion": "success",
+      "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47506788973",
+      "id": 47506788973,
+      "name": "Red-team adversarial eval (State 1 \u2014 enforcing)",
+      "status": "completed"
+    },
+    {
+      "conclusion": "success",
+      "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47506788980",
+      "id": 47506788980,
+      "name": "Coverage",
+      "status": "completed"
+    }
+  ]
+}

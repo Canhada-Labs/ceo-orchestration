@@ -1,0 +1,87 @@
+{
+  "repositorio": "ceo-orchestration",
+  "sha": "2adaf5efc949bde21f7f7a807a34baa8665b8d96",
+  "sha_anterior": "2adaf5efc949bde21f7f7a807a34baa8665b8d96",
+  "nota_anterior": 7.14,
+  "nota": 7.5,
+  "nota_bruta": 7.5,
+  "passaram": 6,
+  "parciais": 0,
+  "falharam": 2,
+  "inconclusivos": 1,
+  "p0": 0,
+  "p1": 0,
+  "p2": 2,
+  "p3": 0,
+  "propriedades": [
+    {
+      "propriedade": "Consultar planos via MCP",
+      "resultado": "passou",
+      "observacao": "11 passed, 1 warning in 0.57s"
+    },
+    {
+      "propriedade": "Consultar debates via MCP",
+      "resultado": "passou",
+      "observacao": "7 passed in 0.43s"
+    },
+    {
+      "propriedade": "Transições de governança",
+      "resultado": "passou",
+      "observacao": "3 passed, 8 deselected in 0.90s"
+    },
+    {
+      "propriedade": "Navegação documental da entrada",
+      "resultado": "passou",
+      "observacao": "16 links relativos conferidos no README."
+    },
+    {
+      "propriedade": "Workflow dedicado mcp-smoke no SHA",
+      "resultado": "passou",
+      "observacao": "Workflow agendado executado com sucesso na própria revisão de main. https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47512991885"
+    },
+    {
+      "propriedade": "Consistência da validação no SHA",
+      "resultado": "passou",
+      "observacao": "Profiler dedicado e workflow integral passaram no SHA. https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47454294333/job/145463702942"
+    },
+    {
+      "propriedade": "Instalação com agentes reais em cliente",
+      "resultado": "inconclusivo",
+      "observacao": "Este ensaio examinou o checkout e a CI; requer instalação de homologação."
+    },
+    {
+      "propriedade": "Primeiro evento confirmado mantém cabeçalho JSONL válido após escrita curta de disco",
+      "resultado": "falhou",
+      "observacao": "A primeira gravação aceitou sete bytes. O append confirmou sucesso com cabeçalho inválido."
+    },
+    {
+      "propriedade": "Journal preserva begin e commit quando há escrita parcial e nova tentativa",
+      "resultado": "falhou",
+      "observacao": "Operações legíveis após flush e nova tentativa: ['commit']. O controle sem falha registrou ambas."
+    }
+  ],
+  "abertos": [
+    {
+      "id": "CEO-05-01",
+      "gravidade": "P2",
+      "titulo": "Cabeçalho incompleto deixa o primeiro evento confirmado em um spool inválido.",
+      "aceite": "Repetir a escrita curta no primeiro cabeçalho. Confirmar apenas após gravar o cabeçalho completo e reler o evento após reabertura."
+    },
+    {
+      "id": "CEO-05-02",
+      "gravidade": "P2",
+      "titulo": "A escrita parcial do journal perde a sequência forense do evento.",
+      "aceite": "Depois de um flush parcial e retry, reler begin e commit uma única vez para o mesmo evento e validar todas as linhas JSONL."
+    }
+  ],
+  "base_anterior": "https://github.com/Canhada-Labs/ceo-orchestration/blob/4a84f23d6d8090d7b1650520119843e175e74d01/docs/audits/2026-12-05",
+  "candidato": {
+    "pr": 15,
+    "sha": "682dc13a5ebc3587063f9b8928f5d5fbe83d642f",
+    "classificacao": "dois P2 passam nos retestes da proposta",
+    "p2_remanescentes_no_recorte": 0,
+    "projecao_matriz_se_integrada": 10.0,
+    "ressalva": "O mcp-smoke da main será avaliado novamente no commit integrado. O resultado externo não se transfere para o SHA da proposta."
+  },
+  "escopo_reteste": "SHAs e CI conferidos novamente. Os controles descritos em ACHADOS.md foram executados nesta rodada. Outras propriedades locais remetem à prova da primeira rodada no mesmo SHA da main."
+}
