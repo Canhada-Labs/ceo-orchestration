@@ -410,6 +410,8 @@ def emit_credential_rotation_due(
     _write_event(event)
 
 
+# GOV-01: _lib._spool_writer_parts.writer reduces write-path latency with one fdatasync per append.
+# Hooks that need only emit_generic can import it from _lib.audit_emit_dispatch.
 from _lib._audit_emit_parts import install as _install_parts
 
 _install_parts(
