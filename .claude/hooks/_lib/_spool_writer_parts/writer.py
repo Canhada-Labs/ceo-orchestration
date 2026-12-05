@@ -52,6 +52,7 @@ SPOOL_LOCK_TIMEOUT = 2.5
 _DIRTY_SPOOL_OFFSET: Dict[int, int] = {}
 _DIRTY_JOURNAL_OFFSET: Dict[int, int] = {}
 _DIRTY_IDENTITY: Dict[Tuple[str, int], Tuple[int, int]] = {}
+_DIRTY_PAYLOAD: Dict[Tuple[str, int], bytes] = {}
 _DIRTY_OFFSETS: Dict[str, Dict[int, int]] = {
     "spool": _DIRTY_SPOOL_OFFSET,
     "journal": _DIRTY_JOURNAL_OFFSET,
@@ -78,6 +79,7 @@ __all__ = (
     '_DIRTY_SPOOL_OFFSET',
     '_DIRTY_JOURNAL_OFFSET',
     '_DIRTY_IDENTITY',
+    '_DIRTY_PAYLOAD',
     '_DIRTY_OFFSETS',
     '_DIRTY_PINNED_FD',
     '_SPOOL_HEADER_IDENTITY',
@@ -92,6 +94,11 @@ __all__ = (
     '_live_pinned_fd',
     '_record_dirty_offset',
     '_clear_dirty_offset',
+    '_pread_compat',
+    '_last_valid_newline',
+    '_dirty_survivors',
+    '_compact_mixed_tail',
+    '_repair_pinned_tail',
     '_repair_dirty_offset',
     '_repair_ondisk_torn_tail',
 )
@@ -161,7 +168,7 @@ def _live_pinned_fd(
 
 
 def _record_dirty_offset(
-    kind: str, pid: int, fd: Optional[int], st: Any, orig_size: int,
+    kind: str, pid: int, fd: Optional[int], st: Any, orig_size: int, payload: bytes = b"",
 ) -> bool:
     """Record a failed rollback. True transfers ownership of fd to the dirty pin."""
     key = (kind, pid)
@@ -174,8 +181,9 @@ def _record_dirty_offset(
             # Even at the descriptor limit we already own a pin on the torn inode.
             _DIRTY_PINNED_FD[key] = fd
             retained = True
-    _DIRTY_OFFSETS[kind][pid] = orig_size
     _DIRTY_IDENTITY[key] = _stat_identity(st)
+    _DIRTY_PAYLOAD[key] = payload
+    _DIRTY_OFFSETS[kind][pid] = orig_size
     _breadcrumb(
         f"{kind} rollback ftruncate failed pid={pid}: "
         f"dirty_offset={orig_size} recorded pinned={fd is not None}; "
@@ -188,7 +196,135 @@ def _clear_dirty_offset(kind: str, pid: int) -> None:
     """Forget a dirty marker and release its inode pin."""
     _DIRTY_OFFSETS[kind].pop(pid, None)
     _DIRTY_IDENTITY.pop((kind, pid), None)
+    _DIRTY_PAYLOAD.pop((kind, pid), None)
     _close_pinned_fd(kind, pid)
+
+
+def _pread_compat(fd: int, n: int, offset: int) -> bytes:
+    """Positional read; callers hold the flock when using the seek fallback."""
+    pread = getattr(os, "pread", None)
+    if pread is not None:
+        return pread(fd, n, offset)
+    saved = os.lseek(fd, 0, os.SEEK_CUR)
+    try:
+        os.lseek(fd, offset, os.SEEK_SET)
+        return os.read(fd, n)
+    finally:
+        os.lseek(fd, saved, os.SEEK_SET)
+
+
+def _last_valid_newline(fd: int, start: int, end: int) -> int:
+    """Return the boundary after the last LF, or start for a wholly torn suffix."""
+    while end > start:
+        pos = max(start, end - 4096)
+        chunk = _pread_compat(fd, end - pos, pos)
+        if len(chunk) != end - pos:
+            raise OSError("short read inspecting on-disk tail")
+        last = chunk.rfind(b"\n")
+        if last >= 0:
+            return pos + last + 1
+        end = pos
+    return start
+
+
+def _dirty_survivors(
+    fd: int, start: int, end: int, payload: bytes,
+) -> Iterable[Tuple[int, bytes]]:
+    """Yield the original wire bytes of complete independent records only."""
+    failed_ids = set()
+    for raw in payload.split(b"\n"):
+        if raw:
+            rid = json.loads(raw).get("record_id")
+            if isinstance(rid, str):
+                failed_ids.add(rid)
+    pending = bytearray()
+    line_start = start
+    while start < end:
+        chunk = _pread_compat(fd, min(65536, end - start), start)
+        if not chunk:
+            raise OSError("unexpected EOF reading dirty tail")
+        start += len(chunk)
+        parts = chunk.split(b"\n")
+        for part in parts[:-1]:
+            pending.extend(part)
+            line = bytes(pending) + b"\n"
+            pending.clear()
+            try:
+                obj = json.loads(line)
+            except (ValueError, RecursionError):
+                obj = None
+            if isinstance(obj, dict) and line != payload:
+                rid = obj.get("record_id")
+                if not isinstance(rid, str) or rid not in failed_ids:
+                    yield line_start, line
+            line_start += len(line)
+        pending.extend(parts[-1])
+
+
+def _compact_mixed_tail(
+    path: Path, fd: int, prefix_end: int, first: bytes, rest: Iterable[Tuple[int, bytes]],
+) -> None:
+    """A hole before a survivor cannot be fixed by truncation. Stage before publishing."""
+    from tempfile import NamedTemporaryFile
+
+    st = os.fstat(fd)
+    if st.st_nlink != 1:
+        raise OSError("cannot atomically compact an ambiguously named dirty inode")
+    # The pinned original may now have a rotated name. Never replace a different inode.
+    def matches(candidate: Path) -> bool:
+        try:
+            return os.path.samestat(st, candidate.lstat())
+        except FileNotFoundError:
+            return False
+
+    target = path if matches(path) else next((p for p in path.parent.iterdir() if matches(p)), None)
+    if target is None:
+        raise OSError("cannot identify rotated dirty inode for atomic compaction")
+    staged = None
+    try:
+        with NamedTemporaryFile(dir=target.parent, prefix=".spool-repair-", delete=False) as out:
+            staged = out.name
+            pos = 0
+            while pos < prefix_end:
+                data = _pread_compat(fd, min(65536, prefix_end - pos), pos)
+                if not data:
+                    raise OSError("unexpected EOF copying rollback prefix")
+                out.write(data)
+                pos += len(data)
+            out.write(first)
+            for _, line in rest:
+                out.write(line)
+            out.flush()
+            os.fsync(out.fileno())
+        if not matches(target) or os.fstat(fd).st_size != st.st_size:
+            raise OSError("dirty inode changed during compaction")
+        os.replace(staged, target)
+        staged = None
+    finally:
+        if staged is not None:
+            try:
+                os.unlink(staged)
+            except FileNotFoundError:
+                pass
+
+
+def _repair_pinned_tail(kind: str, pid: int, path: Path, fd: int, dirty: int) -> None:
+    size = os.fstat(fd).st_size
+    if size < dirty:
+        raise OSError(f"dirty-offset underrun: size={size} < offset={dirty}; refusing to repair")
+    end = _last_valid_newline(fd, dirty, size)
+    survivors = iter(_dirty_survivors(fd, dirty, end, _DIRTY_PAYLOAD.get((kind, pid), b"")))
+    cut = dirty
+    for pos, line in survivors:
+        if pos != cut:
+            _compact_mixed_tail(path, fd, cut, line, survivors)
+            return
+        cut += len(line)
+    if cut < size:
+        os.ftruncate(fd, cut)
+    os.fsync(fd)  # Required even at exact length after a failed rollback sync.
+    if cut > dirty:
+        _breadcrumb(f"{kind} dirty-offset preserved valid records pid={pid} offset={dirty}")
 
 
 def _repair_dirty_offset(kind: str, pid: int, path: Path) -> None:
@@ -197,87 +333,31 @@ def _repair_dirty_offset(kind: str, pid: int, path: Path) -> None:
 
     dirty = _DIRTY_OFFSETS[kind].get(pid)
     if dirty is None:
-        _close_pinned_fd(kind, pid)
-        return
-
-    def valid_tail(fd: int, start: int, end: int) -> bool:
-        """Check complete JSON objects, buffering at most one line plus a chunk."""
-        last = os.pread(fd, 1, end - 1)
-        if not last:
-            raise OSError(errno.EIO, "unexpected EOF inspecting dirty tail")
-        if last != b"\n":
-            return False
-        pending = bytearray()
-        while start < end:
-            chunk = os.pread(fd, min(65536, end - start), start)
-            if not chunk:
-                raise OSError(errno.EIO, "unexpected EOF reading dirty tail")
-            start += len(chunk)
-            lines = chunk.split(b"\n")
-            for line in lines[:-1]:
-                pending.extend(line)
-                try:
-                    if not isinstance(json.loads(pending), dict):
-                        return False
-                except (ValueError, RecursionError):
-                    return False
-                pending.clear()
-            pending.extend(lines[-1])
-        return not pending
-
-    identity = _DIRTY_IDENTITY.get((kind, pid))
-    try:
-        fd = os.open(str(path), os.O_RDWR)
-    except FileNotFoundError:
         _clear_dirty_offset(kind, pid)
-        if kind == "spool":
-            _drop_spool_header_cache(pid)
         return
-    except OSError as e:
-        _breadcrumb(
-            f"{kind} dirty-offset repair open failed pid={pid} "
-            f"offset={dirty}: {type(e).__name__}: {e}"
-        )
-        raise
-
-    replaced = False
+    identity = _DIRTY_IDENTITY.get((kind, pid))
+    fd = None
     try:
-        st = os.fstat(fd)
-        live = _stat_identity(st)
+        try:
+            fd = os.open(str(path), os.O_RDWR)
+        except FileNotFoundError:
+            pass
         pfd = _live_pinned_fd(kind, pid)
+        st = None if fd is None else os.fstat(fd)
         if pfd is None:
             # Inequality can prove replacement; equality cannot authorize truncation.
-            if identity in (None, (0, 0)) or live in ((0, 0), identity):
+            if st is not None and (identity in (None, (0, 0)) or _stat_identity(st) in ((0, 0), identity)):
                 raise OSError(errno.EIO, "unpinned dirty offset: refusing truncation")
             replaced = True
-        elif identity is None or identity == (0, 0):
-            raise OSError(errno.EIO, "dirty identity unknown; refusing to truncate")
-        elif live == (0, 0):
-            raise OSError(errno.EIO, "live identity unverified; refusing to truncate")
         else:
-            replaced = not os.path.samestat(st, os.fstat(pfd))
-
-        if replaced:
-            # Clean the rotated original best-effort, never the replacement.
-            if pfd is not None:
-                try:
-                    if os.fstat(pfd).st_size > dirty:
-                        os.ftruncate(pfd, dirty)
-                        os.fsync(pfd)
-                except OSError as e:
-                    _breadcrumb(f"{kind} rotated dirty inode repair failed pid={pid}: {e}")
-        elif st.st_size < dirty:
-            raise OSError(
-                f"dirty-offset underrun: size={st.st_size} < "
-                f"offset={dirty}; refusing to repair"
-            )
-        else:
-            preserve = st.st_size > dirty and valid_tail(fd, dirty, st.st_size)
-            if st.st_size > dirty and not preserve:
-                os.ftruncate(fd, dirty)
-            os.fsync(fd)
-            if preserve:
-                _breadcrumb(f"{kind} dirty-offset preserved valid records pid={pid} offset={dirty}")
+            if identity in (None, (0, 0)) or (st is not None and _stat_identity(st) == (0, 0)):
+                raise OSError(errno.EIO, "dirty identity unknown; refusing to truncate")
+            pinned = os.fstat(pfd)
+            replaced = st is None or not os.path.samestat(st, pinned)
+            if not replaced:
+                _repair_pinned_tail(kind, pid, path, fd, dirty)
+            elif pinned.st_nlink:
+                _repair_pinned_tail(kind, pid, path, pfd, dirty)
     except OSError as e:
         _breadcrumb(
             f"{kind} dirty-offset repair failed pid={pid} "
@@ -285,7 +365,8 @@ def _repair_dirty_offset(kind: str, pid: int, path: Path) -> None:
         )
         raise
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
     _clear_dirty_offset(kind, pid)
     if replaced:
@@ -301,34 +382,19 @@ def _repair_dirty_offset(kind: str, pid: int, path: Path) -> None:
 
 def _repair_ondisk_torn_tail(kind: str, pid: int, path: Path) -> None:
     """Under the flock, remove an unterminated suffix left by another writer."""
-    if pid in _DIRTY_OFFSETS[kind] or not path.exists():
+    if pid in _DIRTY_OFFSETS[kind]:
         return
-    fd = os.open(str(path), os.O_RDWR)
     try:
-        st = os.fstat(fd)
-        if st.st_size == 0:
-            return
-        last = os.pread(fd, 1, st.st_size - 1)
-        if last == b"\n":
-            return
-        if not last:
-            raise OSError("unexpected EOF inspecting on-disk tail")
-
-        end = st.st_size
-        cut = 0
-        while end > 0:
-            start = max(0, end - 4096)
-            chunk = os.pread(fd, end - start, start)
-            if len(chunk) != end - start:
-                raise OSError("short read inspecting on-disk tail")
-            last_nl = chunk.rfind(b"\n")
-            if last_nl != -1:
-                cut = start + last_nl + 1
-                break
-            end = start
-        os.ftruncate(fd, cut)
-        os.fsync(fd)
-        _breadcrumb(f"{kind} on-disk torn tail repaired pid={pid} size={st.st_size} cut={cut}")
+        fd = os.open(str(path), os.O_RDWR)
+    except FileNotFoundError:
+        return
+    try:
+        size = os.fstat(fd).st_size
+        cut = _last_valid_newline(fd, 0, size)
+        if cut != size:
+            os.ftruncate(fd, cut)
+            os.fsync(fd)
+            _breadcrumb(f"{kind} on-disk torn tail repaired pid={pid} size={size} cut={cut}")
     finally:
         os.close(fd)
 
@@ -356,44 +422,44 @@ def _ensure_spool_header(
                     with open(str(spool_p), "rb") as fh:
                         if os.path.samestat(st_cached, os.fstat(fh.fileno())) and fh.read(len(raw)) == raw:
                             return header
-            except OSError:
+            except FileNotFoundError:
                 pass
         _drop_spool_header_cache(pid)
 
-    if spool_p.exists():
-        try:
-            st = spool_p.stat()
-        except OSError:
-            st = None
-        if st is not None and st.st_size > 0:
+    try:
+        st = spool_p.stat()
+    except FileNotFoundError:
+        st = None
+    if st is not None and st.st_size > 0:
+        with spool_p.open("rb") as fh:
+            first = fh.readline()
+            st_read = os.fstat(fh.fileno())
             try:
-                with spool_p.open("rb") as fh:
-                    first = fh.readline()
-                    st_read = os.fstat(fh.fileno())
-                    existing: Any = json.loads(first.decode("utf-8"))
-                    if _validate_spool_header_strict(existing):
-                        _ORDINAL_COUNTER[pid] = _recover_ordinal_counter(spool_p)
-                        _pin_spool_header_fd(pid, fh.fileno())
-                        _SPOOL_HEADER_IDENTITY[pid] = _stat_identity(st_read)
-                        _SPOOL_HEADER_RAW[pid] = first
-                        _SPOOL_HEADER_CACHE[pid] = existing
-                        return existing
-            except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
+                existing: Any = json.loads(first.decode("utf-8"))
+            except (ValueError, RecursionError) as e:
                 _breadcrumb(
                     f"existing spool header unparsable pid={pid}: "
                     f"{type(e).__name__}: {e}"
                 )
-            # Quarantine directly: invoking the drainer would reacquire our flock.
-            _drop_spool_header_cache(pid)
-            if not _quarantine_corrupt_active_spool(spool_p, pid):
-                if _retry_depth >= 1:
-                    raise _SpoolHeaderUnrecoverable(
-                        f"pid={pid}: quarantine of corrupt active spool "
-                        f"failed after {_retry_depth + 1} attempt(s); aborting append fail-open"
-                    )
-                return _ensure_spool_header(
-                    pid, _retry_depth=_retry_depth + 1, sync_header=sync_header,
+            else:
+                if _validate_spool_header_strict(existing):
+                    _ORDINAL_COUNTER[pid] = _recover_ordinal_counter(spool_p)
+                    _pin_spool_header_fd(pid, fh.fileno())
+                    _SPOOL_HEADER_IDENTITY[pid] = _stat_identity(st_read)
+                    _SPOOL_HEADER_RAW[pid] = first
+                    _SPOOL_HEADER_CACHE[pid] = existing
+                    return existing
+        # Only malformed content reaches here; inspection I/O errors propagate.
+        _drop_spool_header_cache(pid)
+        if not _quarantine_corrupt_active_spool(spool_p, pid):
+            if _retry_depth >= 1:
+                raise _SpoolHeaderUnrecoverable(
+                    f"pid={pid}: quarantine of corrupt active spool "
+                    f"failed after {_retry_depth + 1} attempt(s); aborting append fail-open"
                 )
+            return _ensure_spool_header(
+                pid, _retry_depth=_retry_depth + 1, sync_header=sync_header,
+            )
 
     header = {
         "_spool_header": True,
@@ -411,7 +477,7 @@ def _ensure_spool_header(
         encoded = line.encode("utf-8")
         retained_fd = False
         header_written = False
-        fd = os.open(str(spool_p), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fd = os.open(str(spool_p), os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
         try:
             st0 = os.fstat(fd)
             orig_size = st0.st_size
@@ -426,7 +492,7 @@ def _ensure_spool_header(
                         os.ftruncate(fd, orig_size)
                         os.fsync(fd)
                     except BaseException as rollback_err:
-                        retained_fd = _record_dirty_offset("spool", pid, fd, st0, orig_size)
+                        retained_fd = _record_dirty_offset("spool", pid, fd, st0, orig_size, encoded)
                         if not isinstance(rollback_err, OSError):
                             raise
                     raise
@@ -556,8 +622,8 @@ def _flush_journal_buffer(pid: int) -> None:
     """Flush one prefix under the journal flock; reentrant arrivals stay buffered."""
     if pid in _IN_JOURNAL_FLUSH or not _JOURNAL_BUFFER.get(pid):
         return
-    _IN_JOURNAL_FLUSH.add(pid)
     try:
+        _IN_JOURNAL_FLUSH.add(pid)
         p = _journal_path(pid)
         try:
             p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -575,7 +641,7 @@ def _flush_journal_buffer(pid: int) -> None:
                 synced = False
                 retired = False
                 retained_fd = False
-                fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                fd = os.open(str(p), os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
                 try:
                     st0 = os.fstat(fd)
                     orig_size = st0.st_size
@@ -592,7 +658,7 @@ def _flush_journal_buffer(pid: int) -> None:
                                 os.ftruncate(fd, orig_size)
                                 os.fsync(fd)
                             except BaseException as rollback_err:
-                                retained_fd = _record_dirty_offset("journal", pid, fd, st0, orig_size)
+                                retained_fd = _record_dirty_offset("journal", pid, fd, st0, orig_size, payload)
                                 if not isinstance(rollback_err, OSError):
                                     raise
                         elif not retired:
@@ -632,6 +698,7 @@ def spool_append(entry: Dict[str, Any]) -> None:
     """Append a stamped event under the spool flock, journaling commit only after sync."""
     global _IN_SPOOL_APPEND, _LAST_APPEND_SUCCEEDED
     _LAST_APPEND_SUCCEEDED = False
+    completed = False
     try:
         pid = os.getpid()
         record_id = uuid.uuid4().hex
@@ -669,7 +736,7 @@ def spool_append(entry: Dict[str, Any]) -> None:
                     synced = False
                     retained_fd = False
                     try:
-                        fd = os.open(str(spool_p), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                        fd = os.open(str(spool_p), os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
                         try:
                             st0 = os.fstat(fd)
                             orig_size = st0.st_size
@@ -681,7 +748,7 @@ def spool_append(entry: Dict[str, Any]) -> None:
                                     os.ftruncate(fd, orig_size)
                                     os.fsync(fd)
                                 except BaseException as rollback_err:
-                                    retained_fd = _record_dirty_offset("spool", pid, fd, st0, orig_size)
+                                    retained_fd = _record_dirty_offset("spool", pid, fd, st0, orig_size, line_bytes)
                                     if not isinstance(rollback_err, OSError):
                                         raise
                                 raise
@@ -701,7 +768,7 @@ def spool_append(entry: Dict[str, Any]) -> None:
                     if not synced:
                         return
                     _write_journal_envelope(pid, record_id, spool_uuid, ordinal, sha, "commit")
-                    _LAST_APPEND_SUCCEEDED = True
+                    completed = True
                 finally:
                     _IN_SPOOL_APPEND = False
         except FileLockTimeout:
@@ -711,3 +778,5 @@ def spool_append(entry: Dict[str, Any]) -> None:
     except Exception as e:  # fail-open invariant
         _IN_SPOOL_APPEND = False
         _breadcrumb(f"spool_append unexpected: {type(e).__name__}: {e}")
+    finally:
+        _LAST_APPEND_SUCCEEDED = completed
