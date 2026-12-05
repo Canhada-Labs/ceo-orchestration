@@ -1,0 +1,20 @@
+[
+  {
+    "name": "Validate CEO Orchestration governance",
+    "head_sha": "6bda8700ff1d98fb3b0c746e7652cb6dbffe0ce4",
+    "id": 47548162817,
+    "event": "push",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47548162817"
+  },
+  {
+    "name": "Translations drift",
+    "head_sha": "6bda8700ff1d98fb3b0c746e7652cb6dbffe0ce4",
+    "id": 47548162827,
+    "event": "push",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47548162827"
+  }
+]

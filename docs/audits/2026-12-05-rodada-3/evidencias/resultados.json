@@ -1,0 +1,19 @@
+{
+  "integracao": {
+    "exit": 0,
+    "summary": "29 passed, 1 warning in 14.91s"
+  },
+  "persistencia": {
+    "exit": 0,
+    "summary": "61 passed in 53.24s"
+  },
+  "smoke_local": {
+    "exit": 0,
+    "output": [
+      "Smoke 1 OK (Layer A blocks canonical-edit no-sentinel)",
+      "Smoke 2 SKIP (Layer B not yet merged): No module named 'canonical_guard'",
+      "Smoke 3 SKIP (Layer B not yet merged)",
+      "All smokes passed."
+    ]
+  }
+}

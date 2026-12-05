@@ -1,0 +1,84 @@
+{
+  "repositorio": "ceo-orchestration",
+  "sha": "6bda8700ff1d98fb3b0c746e7652cb6dbffe0ce4",
+  "sha_anterior": "2adaf5efc949bde21f7f7a807a34baa8665b8d96",
+  "nota_anterior": 7.5,
+  "nota": 8.75,
+  "p0": 0,
+  "p1": 0,
+  "p2": 1,
+  "p3": 0,
+  "passaram": 7,
+  "parciais": 0,
+  "falharam": 1,
+  "inconclusivos": 1,
+  "propriedades": [
+    {
+      "id": "MCP-planos",
+      "propriedade": "Consultar planos via MCP",
+      "resultado": "passou",
+      "evidencia": "29 testes de integração de planos, debates e governança passaram."
+    },
+    {
+      "id": "MCP-debates",
+      "propriedade": "Consultar debates via MCP",
+      "resultado": "passou",
+      "evidencia": "29 testes de integração de planos, debates e governança passaram."
+    },
+    {
+      "id": "governanca",
+      "propriedade": "Transições de governança",
+      "resultado": "passou",
+      "evidencia": "29 testes de integração de planos, debates e governança passaram."
+    },
+    {
+      "id": "README",
+      "propriedade": "Navegação documental da entrada",
+      "resultado": "passou",
+      "evidencia": "16 destinos locais de README conferidos."
+    },
+    {
+      "id": "mcp-smoke",
+      "propriedade": "Workflow dedicado mcp-smoke no SHA",
+      "resultado": "falhou",
+      "evidencia": "O controle negativo demonstrou que falha de asserção e falha transitória devolvem exit 0; o caso verde real passou a camada A e pulou as duas verificações opcionais sem o módulo da camada B."
+    },
+    {
+      "id": "consistencia-ci",
+      "propriedade": "Consistência da validação no SHA",
+      "resultado": "passou",
+      "evidencia": "GitHub Actions de governança success no SHA auditado."
+    },
+    {
+      "id": "install-agents",
+      "propriedade": "Instalação com agentes reais em cliente",
+      "resultado": "inconclusivo",
+      "evidencia": "Sem recibo de instalação e primeira execução do agente no IDE de um cliente."
+    },
+    {
+      "id": "cabecalho",
+      "propriedade": "Primeiro evento confirmado mantém cabeçalho JSONL válido após escrita curta de disco",
+      "resultado": "passou",
+      "evidencia": "Lote de três confirmou cabeçalho válido após escrita curta."
+    },
+    {
+      "id": "journal",
+      "propriedade": "Journal preserva begin e commit quando há escrita parcial e nova tentativa",
+      "resultado": "passou",
+      "evidencia": "Os três IDs reapareceram com um begin e um commit por ID após retry."
+    }
+  ],
+  "achados": [
+    {
+      "id": "CEO-R3-MCP-STATUS",
+      "gravidade": "P2",
+      "titulo": "O smoke MCP finaliza com sucesso quando a asserção falha.",
+      "aceite": "O mesmo passo deve devolver 0 para o caso saudável, não zero para falhas de asserção, tentar uma segunda vez no status 75 e propagar o resultado final."
+    }
+  ],
+  "r2": {
+    "CEO-05-01": "fechado",
+    "CEO-05-02": "fechado"
+  },
+  "base": "https://github.com/Canhada-Labs/ceo-orchestration/blob/b0f4e0ed1ffb3a0d88abc94b775639caaf093755/docs/audits/2026-12-05-rodada-2/ACHADOS.md"
+}
