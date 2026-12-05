@@ -69,6 +69,26 @@ STALE_SPOOL_TTL_DAYS = 7
 SPOOL_LOCK_TIMEOUT = 2.5
 
 
+# ---------------------------------------------------------------------------
+# SPOOL-ROLLBACK-01 / CEO-05-N1 — dirty-offset state (failed rollback memory)
+# ---------------------------------------------------------------------------
+# When a header/event/journal write (or its fsync) fails AND the rollback
+# os.ftruncate(fd, orig_size) ALSO fails, the file may end in a torn line.
+# The rollback failure is never discarded: the pre-write size is recorded
+# per PID here, and every later header write / event append / journal flush
+# must first repair (ftruncate + fsync) or FAIL CLOSED. The (st_dev, st_ino)
+# identity of the torn file is kept alongside so a rotated or quarantined
+# file is never truncated by a stale offset. Dicts are mutated in place,
+# never rebound.
+_DIRTY_SPOOL_OFFSET: Dict[int, int] = {}
+_DIRTY_JOURNAL_OFFSET: Dict[int, int] = {}
+_DIRTY_IDENTITY: Dict[Tuple[str, int], Tuple[int, int]] = {}
+_DIRTY_OFFSETS: Dict[str, Dict[int, int]] = {
+    "spool": _DIRTY_SPOOL_OFFSET,
+    "journal": _DIRTY_JOURNAL_OFFSET,
+}
+
+
 __all__ = (
     '_ensure_spool_header',
     '_next_ordinal',
@@ -79,7 +99,84 @@ __all__ = (
     '_write_journal_envelope',
     '_flush_journal_buffer',
     'spool_append',
+    '_DIRTY_SPOOL_OFFSET',
+    '_DIRTY_JOURNAL_OFFSET',
+    '_DIRTY_IDENTITY',
+    '_DIRTY_OFFSETS',
+    '_record_dirty_offset',
+    '_clear_dirty_offset',
+    '_repair_dirty_offset',
 )
+
+
+def _record_dirty_offset(kind: str, pid: int, st: Any, orig_size: int) -> None:
+    """SPOOL-ROLLBACK-01: remember a FAILED rollback so it is never silent.
+
+    ``st`` is the os.fstat result taken on the fd before the failed write;
+    its (st_dev, st_ino) pins the dirty offset to that exact file. Caller
+    re-raises the original OSError after recording.
+    """
+    _DIRTY_OFFSETS[kind][pid] = orig_size
+    _DIRTY_IDENTITY[(kind, pid)] = (
+        getattr(st, "st_dev", 0), getattr(st, "st_ino", 0),
+    )
+    _breadcrumb(
+        f"{kind} rollback ftruncate failed pid={pid}: "
+        f"dirty_offset={orig_size} recorded; repair required before next write"
+    )
+
+
+def _clear_dirty_offset(kind: str, pid: int) -> None:
+    _DIRTY_OFFSETS[kind].pop(pid, None)
+    _DIRTY_IDENTITY.pop((kind, pid), None)
+
+
+def _repair_dirty_offset(kind: str, pid: int, path: Path) -> None:
+    """SPOOL-ROLLBACK-01: repair a recorded torn tail or FAIL CLOSED.
+
+    No-op when no dirty offset is recorded. Otherwise ftruncate the file
+    back to the recorded pre-write size and fsync. On success the dirty
+    offset is cleared and the caller proceeds cleanly. On failure raises
+    OSError and the dirty offset is retained: the caller MUST NOT write on
+    top of a torn line. If the file is gone or was replaced by a different
+    inode (drain rotation, quarantine), the torn bytes left with the old
+    file and the state is cleared without touching the new one. A file
+    already shorter than the offset is never extended.
+    """
+    dirty = _DIRTY_OFFSETS[kind].get(pid)
+    if dirty is None:
+        return
+    identity = _DIRTY_IDENTITY.get((kind, pid))
+    try:
+        fd = os.open(str(path), os.O_WRONLY)
+    except FileNotFoundError:
+        _clear_dirty_offset(kind, pid)
+        return
+    except OSError as e:
+        _breadcrumb(
+            f"{kind} dirty-offset repair open failed pid={pid} "
+            f"offset={dirty}: {type(e).__name__}: {e}"
+        )
+        raise
+    try:
+        try:
+            st = os.fstat(fd)
+            current = (getattr(st, "st_dev", 0), getattr(st, "st_ino", 0))
+            same_file = identity is None or current == identity
+            if same_file and st.st_size >= dirty:
+                os.ftruncate(fd, dirty)
+                os.fsync(fd)
+        except OSError as e:
+            _breadcrumb(
+                f"{kind} dirty-offset repair failed pid={pid} "
+                f"offset={dirty}: {type(e).__name__}: {e}; failing closed"
+            )
+            raise
+    finally:
+        os.close(fd)
+    _clear_dirty_offset(kind, pid)
+    _breadcrumb(f"{kind} dirty-offset repaired pid={pid} offset={dirty}")
+
 
 # QDSAA-FUNCAO-LONGA: protocolo de durabilidade atomica; separar altera invariantes de lock e recuperacao.
 def _ensure_spool_header(
@@ -103,9 +200,17 @@ def _ensure_spool_header(
     and fsyncs the SAME file after writing the first event, before commit
     or acknowledging success. That sync persists both header and body.
     Standalone callers keep the durable-header default.
+
+    SPOOL-ROLLBACK-01: a dirty spool offset left by a failed rollback is
+    repaired first; if the repair fails this raises OSError (fail closed)
+    and nothing is read from or written on top of the torn tail.
     """
-    header = _SPOOL_HEADER_CACHE.get(pid)
     spool_p = _spool_path(pid)
+    # SPOOL-ROLLBACK-01: repair-or-fail-closed BEFORE any header decision.
+    # This also gates the event append: spool_append calls us first.
+    _repair_dirty_offset("spool", pid, spool_p)
+
+    header = _SPOOL_HEADER_CACHE.get(pid)
 
     if header is not None and spool_p.exists():
         return header
@@ -195,7 +300,8 @@ def _ensure_spool_header(
         # O_CREAT|O_WRONLY|O_APPEND with 0600 perms — owner-only.
         fd = os.open(str(spool_p), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
-            orig_size = os.fstat(fd).st_size
+            st0 = os.fstat(fd)
+            orig_size = st0.st_size
             try:
                 _write_all(fd, encoded)
                 if sync_header:
@@ -204,7 +310,9 @@ def _ensure_spool_header(
                 try:
                     os.ftruncate(fd, orig_size)
                 except OSError:
-                    pass
+                    # SPOOL-ROLLBACK-01: rollback failed → torn header may
+                    # remain. Record before re-raising; never discard.
+                    _record_dirty_offset("spool", pid, st0, orig_size)
                 raise
         finally:
             os.close(fd)
@@ -265,9 +373,14 @@ def _ensure_spool_ready_for_append(pid: int) -> None:
     partial fragment (Phase 3 will discard it). No-op when missing/empty/
     already-newline-terminated. Caller MUST hold _spool_flock_path(pid).
     On OSError, emit a breadcrumb and re-raise so spool_append aborts.
+
+    SPOOL-ROLLBACK-01: a recorded dirty spool offset is repaired first
+    (or this raises OSError, fail closed) so no separator newline is ever
+    written on top of a torn tail left by a failed rollback.
     """
     spool_p = _spool_path(pid)
     try:
+        _repair_dirty_offset("spool", pid, spool_p)
         if not spool_p.exists():
             return
         st = spool_p.stat()
@@ -354,6 +467,11 @@ def _flush_journal_buffer(pid: int) -> None:
     P1-2: invoked at drain boundary, signal handler, atexit, or when
     buffer hits _JOURNAL_FLUSH_EVERY. Best-effort fail-open. Acquires
     the per-PID journal flock around the append+fsync window.
+
+    SPOOL-ROLLBACK-01: under the journal flock, a recorded dirty journal
+    offset is repaired before appending. If the repair fails the flush
+    FAILS CLOSED: nothing is written on top of the torn line, the buffer
+    is retained for the next attempt, and the failure is breadcrumbed.
     """
     buf = _JOURNAL_BUFFER.get(pid)
     if not buf:
@@ -367,11 +485,14 @@ def _flush_journal_buffer(pid: int) -> None:
     payload = b"".join(buf)
     try:
         with FileLock(_journal_flock_path(pid), timeout=SPOOL_LOCK_TIMEOUT):
+            # SPOOL-ROLLBACK-01: repair-or-fail-closed before appending.
+            _repair_dirty_offset("journal", pid, p)
             fd = os.open(
                 str(p), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600,
             )
             try:
-                orig_size = os.fstat(fd).st_size
+                st0 = os.fstat(fd)
+                orig_size = st0.st_size
                 try:
                     _write_all(fd, payload)
                     _sync_appended_data(fd)
@@ -379,7 +500,9 @@ def _flush_journal_buffer(pid: int) -> None:
                     try:
                         os.ftruncate(fd, orig_size)
                     except OSError:
-                        pass
+                        # SPOOL-ROLLBACK-01: rollback failed → record the
+                        # torn-tail offset before re-raising.
+                        _record_dirty_offset("journal", pid, st0, orig_size)
                     raise
             finally:
                 os.close(fd)
@@ -408,6 +531,11 @@ def spool_append(entry: Dict[str, Any]) -> None:
 
     P1-3: stamps `record_id` onto the spool entry so the drain Phase 5
     `op:"drained"` envelope can carry it for session-start reconciliation.
+
+    SPOOL-ROLLBACK-01: a failed event write/fsync is rolled back with
+    ftruncate; if that rollback itself fails, the pre-write offset is
+    recorded and the next append repairs it (inside _ensure_spool_header,
+    under this same flock) or aborts without writing on a torn line.
     """
     global _IN_SPOOL_APPEND, _LAST_APPEND_SUCCEEDED
     _LAST_APPEND_SUCCEEDED = False
@@ -431,6 +559,8 @@ def spool_append(entry: Dict[str, Any]) -> None:
                     # The body fsync below covers the new header on this same
                     # inode too. Do not acknowledge or journal a commit until
                     # that fsync succeeds. No event durability is deferred.
+                    # SPOOL-ROLLBACK-01: this call also repairs any dirty
+                    # spool offset first, or raises OSError (fail closed).
                     header = _ensure_spool_header(pid, sync_header=False)
                     # iter3-P1-1: isolate any unterminated final line from a
                     # prior crashed writer BEFORE we mint our ordinal so the
@@ -472,10 +602,24 @@ def spool_append(entry: Dict[str, Any]) -> None:
                             0o600,
                         )
                         try:
-                            _write_all(fd, line_bytes)
-                            # GOV-01: the ONE sync of this append. It also
-                            # covers a just-written header (same inode).
-                            _sync_appended_data(fd)
+                            st0 = os.fstat(fd)
+                            orig_size = st0.st_size
+                            try:
+                                _write_all(fd, line_bytes)
+                                # GOV-01: the ONE sync of this append. It also
+                                # covers a just-written header (same inode).
+                                _sync_appended_data(fd)
+                            except OSError:
+                                try:
+                                    os.ftruncate(fd, orig_size)
+                                except OSError:
+                                    # SPOOL-ROLLBACK-01: rollback failed →
+                                    # record the torn-tail offset; the next
+                                    # append must repair or fail closed.
+                                    _record_dirty_offset(
+                                        "spool", pid, st0, orig_size,
+                                    )
+                                raise
                         finally:
                             os.close(fd)
                     except OSError as e:

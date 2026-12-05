@@ -1,4 +1,5 @@
 import copy
+import errno
 import json
 import os
 import sys
@@ -79,7 +80,14 @@ def disk(tmp_path, monkeypatch):
 
     monkeypatch.setattr(writer, "_flush_journal_buffer", tracked_flush)
     monkeypatch.setattr(writer.os, "write", observed.observe_write)
-    return observed
+    dirty_offsets = (writer._DIRTY_SPOOL_OFFSET, writer._DIRTY_JOURNAL_OFFSET)
+    try:
+        for offsets in dirty_offsets:
+            offsets.clear()
+        yield observed
+    finally:
+        for offsets in dirty_offsets:
+            offsets.clear()
 
 
 def append(marker):
@@ -89,6 +97,21 @@ def append(marker):
     except (OSError, RuntimeError):
         return False
     return bool(writer._LAST_APPEND_SUCCEEDED)
+
+
+def queue_journal_event(monkeypatch, marker):
+    # Batch both envelopes regardless of the repository's automatic flush threshold.
+    with monkeypatch.context() as pending:
+        pending.setattr(writer, "_flush_journal_buffer", lambda pid: None)
+        assert append(marker)
+
+
+def flush_under_fault(pid):
+    # Some writers report I/O failures instead of raising; verify disk state in either case.
+    try:
+        writer._flush_journal_buffer(pid)
+    except (OSError, RuntimeError):
+        pass
 
 
 def records(path):
@@ -116,6 +139,15 @@ def assert_journal(disk):
     journal = records(disk.paths["journal"])
     operations = [row.get("op", row.get("operation")) for row in journal]
     assert operations == ["begin", "commit"]
+    begin, commit = journal
+    assert isinstance(begin["record_id"], str) and begin["record_id"].strip()
+    assert begin["record_id"] == commit["record_id"]
+    assert begin["spool_uuid"] == commit["spool_uuid"]
+    assert begin["ordinal_within_file"] == commit["ordinal_within_file"]
+    assert begin["sha256_of_line"] == commit["sha256_of_line"]
+    if "spool" in disk.paths:
+        _, event = records(disk.paths["spool"])
+        assert event["record_id"] == begin["record_id"]
 
 
 def test_control_normal_disk(disk):
@@ -150,19 +182,44 @@ def test_header_short_write_then_stall_rolls_back(disk):
 
 def test_journal_short_write_stall_and_retry_preserves_begin_commit(disk, monkeypatch):
     pid = os.getpid()
-    # Batch both envelopes regardless of the repository's automatic flush threshold.
-    with monkeypatch.context() as pending:
-        pending.setattr(writer, "_flush_journal_buffer", lambda pid: None)
-        assert append("journal-event")
-
+    queue_journal_event(monkeypatch, "journal-event")
     disk.inject("journal", stall=True)
-    try:
-        writer._flush_journal_buffer(pid)
-    except (OSError, RuntimeError):
-        pass
+    flush_under_fault(pid)
     assert disk.accepted == [7, 0]
 
     disk.fault = None
     writer._flush_journal_buffer(pid)
     assert_journal(disk)
     assert_spool(disk, "journal-event")
+
+
+@pytest.mark.parametrize("blocked_retry", [False, True], ids=["truncate-recovers", "retry-still-blocked"])
+def test_journal_failed_rollback_repairs_prefix_before_replay(disk, monkeypatch, blocked_retry):
+    pid = os.getpid()
+    queue_journal_event(monkeypatch, "rollback-event")
+    disk.inject("journal", stall=True)
+    rollback_offsets = []
+
+    def fail_truncate(fd, length):
+        assert os.path.samestat(os.fstat(fd), disk.paths["journal"].stat())
+        rollback_offsets.append(length)
+        raise OSError(errno.EIO, "Injected journal truncate failure")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(writer.os, "ftruncate", fail_truncate)
+        flush_under_fault(pid)
+        assert disk.accepted == [7, 0]
+        assert 0 in rollback_offsets, "Expected rollback to the empty journal boundary"
+        path = disk.paths["journal"]
+        prefix = path.read_bytes()
+        assert len(prefix) == 7 and b"\n" not in prefix
+
+        disk.fault = None
+        if blocked_retry:
+            flush_under_fault(pid)
+            assert path.read_bytes() == prefix, "Retry appended behind an unrepaired prefix"
+
+    # No new append: the original pending pair must survive every failed flush.
+    writer._flush_journal_buffer(pid)
+    assert_journal(disk)
+    assert_spool(disk, "rollback-event")
