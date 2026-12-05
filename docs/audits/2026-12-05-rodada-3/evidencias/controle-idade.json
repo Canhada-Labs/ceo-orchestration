@@ -1,0 +1,24 @@
+[
+  {
+    "modo": "observado",
+    "idades_reais_ms": [
+      9.703,
+      46.95
+    ],
+    "limite_ms": 100,
+    "executados": 2,
+    "falhas": 0,
+    "erros": 0
+  },
+  {
+    "modo": "fresco_25ms",
+    "idades_reais_ms": [
+      9.95,
+      18.449
+    ],
+    "limite_ms": 100,
+    "executados": 2,
+    "falhas": 0,
+    "erros": 0
+  }
+]

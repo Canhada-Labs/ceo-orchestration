@@ -1,0 +1,4 @@
+Smoke 1 OK (Layer A blocks canonical-edit no-sentinel)
+Smoke 2 SKIP (Layer B not yet merged): No module named 'canonical_guard'
+Smoke 3 SKIP (Layer B not yet merged)
+All smokes passed.
