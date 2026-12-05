@@ -1,0 +1,51 @@
+{
+  "repositorio": "Canhada-Labs/ceo-orchestration",
+  "sha": "5b135b650df618c158e4a913a01c9cf9031939c3",
+  "escopo": "governança e auditabilidade, matriz focal",
+  "passaram": 5,
+  "parciais": 0,
+  "falharam": 1,
+  "inconclusivos": 1,
+  "p0": 0,
+  "p1": 0,
+  "p2": 1,
+  "p3": 0,
+  "nota": 8.33,
+  "propriedades": [
+    [
+      "Ler planos, critérios de aceite e dependências via MCP",
+      "passou",
+      "11 testes locais"
+    ],
+    [
+      "Consultar estado do debate via MCP",
+      "passou",
+      "7 testes locais"
+    ],
+    [
+      "Transições de plano e critérios de aprovação",
+      "passou",
+      "3 cenários locais"
+    ],
+    [
+      "Navegação documental da entrada",
+      "passou",
+      "16 destinos relativos do README presentes"
+    ],
+    [
+      "Smoke MCP da revisão no GitHub",
+      "passou",
+      "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47322836456"
+    ],
+    [
+      "Execução confiável dos gates selecionados no SHA",
+      "falhou",
+      "ci-falhas.json"
+    ],
+    [
+      "Ciclo de governança com agentes reais em uma instalação de cliente",
+      "inconclusivo",
+      "Os testes usam dados e chamadas locais; a implantação externa não foi observada"
+    ]
+  ]
+}
