@@ -1,0 +1,65 @@
+[
+  {
+    "name": "mcp-smoke",
+    "head_sha": "60313ed58a89e24acd3336e954db1fecf912dba9",
+    "id": 47642271742,
+    "event": "schedule",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47642271742"
+  },
+  {
+    "name": "Validate CEO Orchestration governance",
+    "head_sha": "60313ed58a89e24acd3336e954db1fecf912dba9",
+    "id": 47623868334,
+    "event": "schedule",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47623868334"
+  },
+  {
+    "name": "Coverage",
+    "head_sha": "60313ed58a89e24acd3336e954db1fecf912dba9",
+    "id": 47621627754,
+    "event": "schedule",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47621627754"
+  },
+  {
+    "name": "Ownership Nightly",
+    "head_sha": "60313ed58a89e24acd3336e954db1fecf912dba9",
+    "id": 47619537525,
+    "event": "schedule",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47619537525"
+  },
+  {
+    "name": "actionlint (advisory)",
+    "head_sha": "60313ed58a89e24acd3336e954db1fecf912dba9",
+    "id": 47586276213,
+    "event": "push",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47586276213"
+  },
+  {
+    "name": "mcp-smoke",
+    "head_sha": "60313ed58a89e24acd3336e954db1fecf912dba9",
+    "id": 47586276193,
+    "event": "push",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47586276193"
+  },
+  {
+    "name": "Validate CEO Orchestration governance",
+    "head_sha": "60313ed58a89e24acd3336e954db1fecf912dba9",
+    "id": 47586276262,
+    "event": "push",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47586276262"
+  }
+]
