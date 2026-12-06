@@ -1,0 +1,75 @@
+{
+  "repositorio": "ceo-orchestration",
+  "sha": "60313ed58a89e24acd3336e954db1fecf912dba9",
+  "nota": 10.0,
+  "nota_anterior": 8.75,
+  "passaram": 8,
+  "parciais": 0,
+  "falharam": 0,
+  "inconclusivos": 1,
+  "p0": 0,
+  "p1": 0,
+  "p2": 0,
+  "p3": 0,
+  "achados": [],
+  "fechados": [
+    "CEO-R3-MCP-STATUS"
+  ],
+  "propriedades": [
+    {
+      "id": "MCP-planos",
+      "propriedade": "Consultar planos via MCP",
+      "resultado": "passou",
+      "evidencia": "evidencias/funcional.log"
+    },
+    {
+      "id": "MCP-debates",
+      "propriedade": "Consultar debates via MCP",
+      "resultado": "passou",
+      "evidencia": "evidencias/funcional.log"
+    },
+    {
+      "id": "governanca",
+      "propriedade": "Transições de governança",
+      "resultado": "passou",
+      "evidencia": "evidencias/funcional.log"
+    },
+    {
+      "id": "README",
+      "propriedade": "Navegação documental da entrada",
+      "resultado": "passou",
+      "evidencia": "evidencias/inventario-local.json"
+    },
+    {
+      "id": "mcp-smoke",
+      "propriedade": "Workflow dedicado mcp-smoke no SHA",
+      "resultado": "passou",
+      "evidencia": "evidencias/smoke.json"
+    },
+    {
+      "id": "consistencia-ci",
+      "propriedade": "Consistência da validação no SHA",
+      "resultado": "passou",
+      "evidencia": "https://github.com/Canhada-Labs/ceo-orchestration/actions/runs/47586276262"
+    },
+    {
+      "id": "install-agents",
+      "propriedade": "Instalação com agentes reais em cliente",
+      "resultado": "inconclusivo",
+      "evidencia": "Não foi apresentado recibo do primeiro uso do agente no IDE de um cliente."
+    },
+    {
+      "id": "cabecalho",
+      "propriedade": "Primeiro evento confirmado mantém cabeçalho JSONL válido após escrita curta de disco",
+      "resultado": "passou",
+      "evidencia": "evidencias/lote.json"
+    },
+    {
+      "id": "journal",
+      "propriedade": "Journal preserva begin e commit quando há escrita parcial e nova tentativa",
+      "resultado": "passou",
+      "evidencia": "evidencias/lote.json"
+    }
+  ],
+  "base": "https://github.com/Canhada-Labs/ceo-orchestration/blob/ba9b4a6221123e07f584a86a2b51cc30b4808c5c/docs/audits/2026-12-05-rodada-3/ACHADOS.md"
+}
