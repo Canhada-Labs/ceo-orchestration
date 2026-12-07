@@ -1,0 +1,86 @@
+{
+  "repositorio": "ceo-orchestration",
+  "rodada": 7,
+  "sha": "60313ed58a89e24acd3336e954db1fecf912dba9",
+  "sha_anterior": "60313ed58a89e24acd3336e954db1fecf912dba9",
+  "nota_anterior": 10.0,
+  "nota": 10.0,
+  "passaram": 8,
+  "parciais": 0,
+  "falharam": 0,
+  "inconclusivos": 1,
+  "p0": 0,
+  "p1": 0,
+  "p2": 0,
+  "p3": 0,
+  "propriedades": [
+    {
+      "id": "MCP-planos",
+      "propriedade": "Consultar planos via MCP",
+      "resultado": "passou",
+      "origem": "reexecução dirigida R7",
+      "evidencia": "evidencias/regressoes.log"
+    },
+    {
+      "id": "MCP-debates",
+      "propriedade": "Consultar debates via MCP",
+      "resultado": "passou",
+      "origem": "reexecução dirigida R7",
+      "evidencia": "evidencias/regressoes.log"
+    },
+    {
+      "id": "governanca",
+      "propriedade": "Transições de governança",
+      "resultado": "passou",
+      "origem": "reexecução dirigida R7",
+      "evidencia": "evidencias/regressoes.log"
+    },
+    {
+      "id": "README",
+      "propriedade": "Navegação documental da entrada",
+      "resultado": "passou",
+      "origem": "evidência preservada da R6 no mesmo SHA",
+      "evidencia": "https://github.com/Canhada-Labs/ceo-orchestration/blob/fd224d7a8d196dff2df88755dd99eb0444803db1/docs/audits/2026-12-07/NOTA.json"
+    },
+    {
+      "id": "mcp-smoke",
+      "propriedade": "Workflow dedicado mcp-smoke no SHA",
+      "resultado": "passou",
+      "origem": "evidência preservada da R6 no mesmo SHA",
+      "evidencia": "https://github.com/Canhada-Labs/ceo-orchestration/blob/fd224d7a8d196dff2df88755dd99eb0444803db1/docs/audits/2026-12-07/NOTA.json"
+    },
+    {
+      "id": "consistencia-ci",
+      "propriedade": "Consistência da validação no SHA",
+      "resultado": "passou",
+      "origem": "evidência preservada da R6 no mesmo SHA",
+      "evidencia": "https://github.com/Canhada-Labs/ceo-orchestration/blob/fd224d7a8d196dff2df88755dd99eb0444803db1/docs/audits/2026-12-07/NOTA.json"
+    },
+    {
+      "id": "install-agents",
+      "propriedade": "Instalação com agentes reais em cliente",
+      "resultado": "inconclusivo",
+      "origem": "busca de novos recibos operacionais",
+      "evidencia": "evidencias/github.json"
+    },
+    {
+      "id": "cabecalho",
+      "propriedade": "Primeiro evento confirmado mantém cabeçalho JSONL válido após escrita curta de disco",
+      "resultado": "passou",
+      "origem": "reexecução dirigida R7",
+      "evidencia": "evidencias/regressoes.log"
+    },
+    {
+      "id": "journal",
+      "propriedade": "Journal preserva begin e commit quando há escrita parcial e nova tentativa",
+      "resultado": "passou",
+      "origem": "reexecução dirigida R7",
+      "evidencia": "evidencias/regressoes.log"
+    }
+  ],
+  "achados": [],
+  "matriz_r6": "https://github.com/Canhada-Labs/ceo-orchestration/blob/fd224d7a8d196dff2df88755dd99eb0444803db1/docs/audits/2026-12-07/NOTA.json",
+  "criterios_externos": [
+    "INST-PUB"
+  ]
+}
